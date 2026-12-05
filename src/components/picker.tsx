@@ -12,6 +12,7 @@ export type PickerSection = { title: string; options: PickerOption[] };
 /**
  * A row in a grouped list that opens into a searchable list right below it (inline, so a sheet never clips it).
  * Keyboard: ↑/↓ to move, Enter to choose, Esc to close. `onCreate` adds a last row to make a new option from the search.
+ * `error` outlines the row and says what is missing right under it; `id` lets the form move focus to the row.
  */
 export function Picker({
   label,
@@ -20,7 +21,8 @@ export function Picker({
   value,
   onChange,
   searchable = true,
-  invalid,
+  id,
+  error,
   onCreate,
   createLabel = "Baru",
   onManage,
@@ -32,7 +34,8 @@ export function Picker({
   value: number | null | undefined;
   onChange: (id: number) => void;
   searchable?: boolean;
-  invalid?: boolean;
+  id?: string;
+  error?: string | null;
   onCreate?: (query: string) => void;
   createLabel?: string;
   /** A way to the page where the options themselves are managed, beside `onCreate`. */
@@ -43,6 +46,7 @@ export function Picker({
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const listId = useId();
+  const errorId = `${listId}-error`;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -102,20 +106,23 @@ export function Picker({
     <div>
       <button
         ref={triggerRef}
+        id={id}
         type="button"
         onClick={toggle}
         aria-expanded={open}
         aria-controls={listId}
-        className="flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 text-left"
+        aria-describedby={error ? errorId : undefined}
+        className={cn("flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 text-left", error && "rounded-2xl bg-[var(--pill-neg-bg)]/50 shadow-[inset_0_0_0_1.5px_var(--neg)]")}
       >
         <span className="w-20 shrink-0 text-[13px] text-muted">{label}</span>
-        <span className={cn("flex min-w-0 flex-1 items-center gap-2 text-[15px]", selected ? "text-ink" : invalid ? "text-neg" : "text-muted/70")}>
+        <span className={cn("flex min-w-0 flex-1 items-center gap-2 text-[15px]", selected ? "text-ink" : error ? "text-neg" : "text-muted/70")}>
           {selected?.group && <Dot group={selected.group} />}
           <span className="truncate">{selected?.name ?? placeholder}</span>
           {selected?.hint && <span className="num ml-auto shrink-0 text-[13px] text-muted">{selected.hint}</span>}
         </span>
         <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform duration-200", open && "rotate-180")} strokeWidth={1.75} />
       </button>
+      {error && <p id={errorId} className="px-4 pt-1.5 pb-2 text-[13px] text-neg">{error}</p>}
 
       {open && (
         <div className="mx-2 mb-2 overflow-hidden rounded-xl bg-elevated shadow-[0_0_0_1px_var(--border)]" onKeyDown={onKey}>
