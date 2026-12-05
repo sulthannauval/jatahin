@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { requireSession } from "@/lib/auth/dal";
 import { getDb } from "@/lib/db";
-import { getDashboard, getRecentActivity } from "@/lib/queries";
+import { getDashboard, getPrevCut, getRecentActivity } from "@/lib/queries";
 import { getBalanceReserve, getBillReminders, type BalanceReserve } from "@/lib/bill-queries";
 import { currentMonth, daysInMonth, isMonthKey, monthLabel, monthName, addMonths, shortDate, today } from "@/lib/dates";
 import { budgetSplit, monthProgress } from "@/lib/finance";
 import { pct, rp } from "@/lib/money";
+import { rangeLabel } from "@/lib/report";
 import { cn } from "@/lib/cn";
 import { Check, ChevronRight } from "lucide-react";
 import { Card, MoreLink, PanelHeader, PlanBar, Progress, SectionHeader, buttonClass } from "@/components/ui";
@@ -27,8 +28,11 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   const { m } = await searchParams;
   const month = isMonthKey(m) ? m : currentMonth();
   const db = await getDb();
-  const [d, recent, bills, reserve] = await Promise.all([getDashboard(db, month), getRecentActivity(db, 5), getBillReminders(db, today()), getBalanceReserve(db, today())]);
-  const { summary: s, prev: p, carry, kantong: k } = d;
+  const [d, cut, recent, bills, reserve] = await Promise.all([getDashboard(db, month), getPrevCut(db, month, today()), getRecentActivity(db, 5), getBillReminders(db, today()), getBalanceReserve(db, today())]);
+  const { summary: s, carry, kantong: k } = d;
+  // Last month over the same days while this one runs (1–5 Nov on 5 Des), as Laporan compares.
+  const p = cut.prevCut;
+  const cutLabel = rangeLabel(cut.prev, !cut.running, monthName, (m) => monthLabel(m, true).split(" ")[0]);
   const qs = month === currentMonth() ? "" : `?m=${month}`;
 
   if (d.cats.length === 0) {
@@ -115,16 +119,16 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         </section>
       )}
 
-      {/* The month in two figures, against last month */}
+      {/* The month in two figures, against the same days of last month */}
       <KpiStrip
         className="mt-6"
         items={[
-          { label: "Pemasukan", value: rp(s.income), delta: change(p.income, s.income, true), sub: `${prevName} ${rp(p.income)}` },
+          { label: "Pemasukan", value: rp(s.income), delta: change(p.income, s.income, true), sub: `${cutLabel} ${rp(p.income)}` },
           {
             label: "Pengeluaran",
             value: rp(s.expense),
             delta: change(p.expense, s.expense, false),
-            sub: s.fromSavings > 0 ? `${rp(s.fromSavings)} pakai tabungan` : `${prevName} ${rp(p.expense)}`,
+            sub: s.fromSavings > 0 ? `${rp(s.fromSavings)} pakai tabungan` : `${cutLabel} ${rp(p.expense)}`,
           },
         ]}
       />
