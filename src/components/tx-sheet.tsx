@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { Calendar, Check, Loader2, Repeat, X } from "lucide-react";
+import { Calendar, Check, CircleAlert, Loader2, Repeat, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { createCategory, deleteTransaction, deleteTransfer, saveTransaction, saveTransfer, type ActionResult } from "@/app/actions";
 import { reopenBill } from "@/app/bill-actions";
@@ -83,6 +83,8 @@ function TxForm({ draft, options, payday, onPayday }: { draft: TxDraft; options:
   const [payNow, setPayNow] = useState(draft.withBills ?? false);
   const amountRef = useRef<HTMLInputElement>(null);
   const isEdit = !!draft.id;
+  // Set once Simpan is pressed with something missing; each message then stays until its field is filled.
+  const [tried, setTried] = useState(false);
 
   const isMove = kind === "transfer";
   // Categories made in this sheet, usable before the server's list catches up.
@@ -129,6 +131,8 @@ function TxForm({ draft, options, payday, onPayday }: { draft: TxDraft; options:
         closeTx();
         onPayday(Number(String(fd.get("amount") ?? "").replace(/\D/g, "")) || 0);
       } else if (again.current) {
+        // A fresh entry starts without messages.
+        setTried(false);
         setAmount("");
         setDescription("");
         amountRef.current?.focus();
@@ -173,10 +177,24 @@ function TxForm({ draft, options, payday, onPayday }: { draft: TxDraft; options:
   const yesterday = addDays(t, -1);
   // Recording the salary: offer the tagihan pas gajian right after.
   const offer = !isEdit && kind === "income" && !!payday && categoryId === payday.salary.categoryId;
+  // What still needs filling before saving. Checked here, so the browser's own (English) bubbles never show.
+  const missing = {
+    amount: !Number(amount.replace(/\D/g, "")) ? "Isi nominalnya dulu" : null,
+    category: !isMove && !categoryId ? "Pilih kategorinya dulu" : null,
+    to: isMove && toPotId === undefined ? "Pilih kantong tujuannya dulu" : null,
+  };
+  const shown = (k: keyof typeof missing) => (tried ? missing[k] : null);
+  const check = (e: React.FormEvent<HTMLFormElement>) => {
+    const first = missing.amount ? "tx-amount" : missing.category ? "tx-category" : missing.to ? "tx-to" : null;
+    if (!first) return;
+    e.preventDefault();
+    setTried(true);
+    document.getElementById(first)?.focus();
+  };
   const size = amount.length > 11 ? "text-[34px]" : amount.length > 8 ? "text-[40px]" : "text-[48px]";
 
   return (
-    <form action={action} className="flex max-h-[inherit] flex-col">
+    <form action={action} onSubmit={check} noValidate className="flex max-h-[inherit] flex-col">
       <input type="hidden" name="id" value={draft.id ?? ""} />
       <input type="hidden" name="kind" value={kind} />
       <input type="hidden" name="payday" value={offer && payNow ? "1" : ""} />
@@ -223,8 +241,8 @@ function TxForm({ draft, options, payday, onPayday }: { draft: TxDraft; options:
       <div className="overflow-y-auto px-5 pb-5">
         {/* Amount: the one big thing, no box */}
         <label htmlFor="tx-amount" className="sr-only">Nominal</label>
-        <div className="flex items-center justify-center gap-2 pt-7 pb-6">
-          <span className={cn("text-2xl font-medium", amount ? "text-muted" : "text-control")}>Rp</span>
+        <div className={cn("flex items-center justify-center gap-2 pt-7", shown("amount") ? "pb-1" : "pb-6")}>
+          <span className={cn("text-2xl font-medium", amount ? "text-muted" : shown("amount") ? "text-neg" : "text-control")}>Rp</span>
           {/* The input sizes itself to its text: a hidden twin span sets the width of the shared grid cell. */}
           <span className={cn("num inline-grid font-bold tracking-[-0.03em]", size)}>
             <span aria-hidden className="invisible col-start-1 row-start-1 whitespace-pre">{amount || "0"}</span>
@@ -239,11 +257,23 @@ function TxForm({ draft, options, payday, onPayday }: { draft: TxDraft; options:
               autoFocus={!isEdit}
               value={amount}
               onChange={(e) => setAmount(groupDigits(e.target.value))}
-              className={cn("col-start-1 row-start-1 w-full min-w-0 bg-transparent p-0 font-[inherit] tracking-[inherit] text-ink caret-hue outline-none placeholder:text-control", kind === "income" && amount && "text-pos")}
+              aria-invalid={shown("amount") ? true : undefined}
+              aria-describedby={shown("amount") ? "tx-amount-error" : undefined}
+              className={cn(
+                "col-start-1 row-start-1 w-full min-w-0 bg-transparent p-0 font-[inherit] tracking-[inherit] text-ink caret-hue outline-none placeholder:text-control",
+                kind === "income" && amount && "text-pos",
+                shown("amount") && "placeholder:text-neg",
+              )}
               required
             />
           </span>
         </div>
+        {shown("amount") && (
+          <p id="tx-amount-error" className="mb-5 flex items-center justify-center gap-1.5 text-[13px] text-neg">
+            <CircleAlert className="size-3.5" strokeWidth={2} aria-hidden />
+            {shown("amount")}
+          </p>
+        )}
 
         {isMove && <p className="-mt-3 mb-4 text-center text-xs text-muted">Bukan pemasukan atau pengeluaran</p>}
 
@@ -276,17 +306,18 @@ function TxForm({ draft, options, payday, onPayday }: { draft: TxDraft; options:
             <>
               <Picker label="Dari" placeholder="Pilih kantong" searchable={false} sections={kantongSections} value={fromPotId} onChange={setFromPotId} />
               <div className="mx-4 h-px bg-elevated" />
-              <Picker label="Ke" placeholder="Pilih kantong" searchable={false} sections={kantongSections} value={toPotId} onChange={setToPotId} invalid={!!state && !state.ok && toPotId === undefined} />
+              <Picker id="tx-to" label="Ke" placeholder="Pilih kantong" searchable={false} sections={kantongSections} value={toPotId} onChange={setToPotId} error={shown("to")} />
             </>
           ) : (
             <>
               <Picker
+                id="tx-category"
                 label="Kategori"
                 placeholder="Pilih kategori"
                 sections={catSections}
                 value={categoryId}
                 onChange={pick}
-                invalid={!!state && !state.ok && !categoryId}
+                error={shown("category")}
                 onCreate={(q) => setNewCat({ name: q, group: kind === "income" ? "Rutin" : "Kebutuhan" })}
                 createLabel="Kategori baru"
                 onManage={() => { closeTx(); router.push("/transaksi/kategori"); }}

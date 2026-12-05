@@ -3,6 +3,7 @@ import { IBM_Plex_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { Intro } from "@/components/intro";
 import { NativeSystemBars } from "@/components/native/system-bars";
+import { FormValidity } from "@/components/form-validity";
 
 // Mint Signal's faces: Plus Jakarta Sans for everything, IBM Plex Mono for code only.
 const jakarta = Plus_Jakarta_Sans({ variable: "--font-jakarta", subsets: ["latin"] });
@@ -37,6 +38,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {children}
         <Intro />
         <NativeSystemBars />
+        <FormValidity />
       </body>
     </html>
   );
