@@ -78,7 +78,7 @@ export function TxFilters({ categories }: { categories: Cat[] }) {
               setMenuLeft(Math.max(0, Math.min(chipBox.left - box.left, box.width - 288)));
               setMenu((v) => !v);
             }}
-            aria-expanded={menu} aria-controls="cat-menu" className={cn(chip(!!cat), "pr-2.5")}>
+            id="cat-chip" aria-expanded={menu} aria-controls="cat-menu" aria-haspopup="listbox" className={cn(chip(!!cat), "pr-2.5")}>
             <span className="max-w-40 truncate">{cat ? categories.find((c) => String(c.id) === cat)?.name ?? "Kategori" : "Kategori"}</span>
             <ChevronDown className={cn("size-3.5 transition-transform", menu && "rotate-180")} strokeWidth={2} />
           </button>
@@ -98,54 +98,91 @@ export function TxFilters({ categories }: { categories: Cat[] }) {
 
 /**
  * The category filter as a list (not a native select), so it can end with "Atur kategori": the categories are
- * managed from where they are filtered.
+ * managed from where they are filtered. Keyboard: type to search, ↑/↓ to move, Enter to choose, Esc to close back to
+ * the chip; Tab past the menu closes it too.
  */
 function CategoryMenu({ categories, value, onPick, onClose }: { categories: Cat[]; value: string; onPick: (v: string) => void; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [q, setQ] = useState("");
+  const needle = q.trim().toLowerCase();
+  const found = needle ? categories.filter((c) => c.name.toLowerCase().includes(needle)) : categories;
+  // Every choosable row in screen order: "Semua kategori" (when not searching), then spending, then income.
+  const groups = (["expense", "income"] as const).map((k) => ({ k, list: found.filter((c) => c.kind === k) }));
+  const order = [...(needle ? [] : [""]), ...groups.flatMap((g) => g.list.map((c) => String(c.id)))];
+  const [active, setActive] = useState(() => Math.max(0, order.indexOf(value)));
+  const at = Math.min(active, order.length - 1);
+  const optId = (v: string) => `cat-opt-${v || "semua"}`;
+
+  const back = () => { onClose(); document.getElementById("cat-chip")?.focus(); };
   useEffect(() => {
     // The chip toggles it itself; any other tap outside closes it.
     const away = (e: PointerEvent) => {
       const t = e.target as Element;
       if (!ref.current?.contains(t) && !t.closest?.('[aria-controls="cat-menu"]')) onClose();
     };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     // Next tick, so the tap that opened it doesn't close it.
     const t = setTimeout(() => document.addEventListener("pointerdown", away));
-    document.addEventListener("keydown", esc);
-    return () => { clearTimeout(t); document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+    return () => { clearTimeout(t); document.removeEventListener("pointerdown", away); };
   }, [onClose]);
-  const needle = q.trim().toLowerCase();
-  const found = needle ? categories.filter((c) => c.name.toLowerCase().includes(needle)) : categories;
-  const row = (on: boolean) => cn("flex h-10 w-full cursor-pointer items-center justify-between rounded-lg px-3 text-left text-sm transition-colors hover:bg-field", on ? "text-ink" : "text-ink-2");
+  const current = order[at];
+  useEffect(() => {
+    if (current !== undefined) document.getElementById(optId(current))?.scrollIntoView({ block: "nearest" });
+  }, [current]);
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); setActive(Math.min(order.length - 1, at + 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setActive(Math.max(0, at - 1)); }
+    else if (e.key === "Home" && !q) { e.preventDefault(); setActive(0); }
+    else if (e.key === "End" && !q) { e.preventDefault(); setActive(order.length - 1); }
+    else if (e.key === "Enter") { e.preventDefault(); if (order[at] !== undefined) onPick(order[at]); }
+  };
+  const row = (v: string) => cn(
+    "flex h-10 w-full cursor-pointer items-center justify-between rounded-lg px-3 text-left text-sm transition-colors",
+    order[at] === v ? "bg-field text-ink" : value === v ? "text-ink" : "text-ink-2",
+  );
+  const option = (v: string, label: string) => (
+    <div key={v} id={optId(v)} role="option" aria-selected={value === v} onMouseEnter={() => setActive(order.indexOf(v))} onClick={() => onPick(v)} className={row(v)}>
+      <span className="truncate">{label}</span>
+      {value === v && <Check className="size-4 shrink-0" strokeWidth={2} />}
+    </div>
+  );
 
   return (
-    <div ref={ref} id="cat-menu" className="absolute top-full left-0 z-30 mt-2 w-full overflow-hidden rounded-2xl bg-elevated shadow-[0_12px_32px_rgb(0_0_0/0.14),0_0_0_1px_var(--border)] sm:left-[var(--menu-left)] sm:w-72">
+    <div
+      ref={ref}
+      id="cat-menu"
+      onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); back(); } }}
+      // Focus leaving the menu for anything but the chip (Tab, Shift+Tab) closes it.
+      onBlur={(e) => { const to = e.relatedTarget as Element | null; if (to && !ref.current?.contains(to) && to.id !== "cat-chip") onClose(); }}
+      className="absolute top-full left-0 z-30 mt-2 w-full overflow-hidden rounded-2xl bg-elevated shadow-[0_12px_32px_rgb(0_0_0/0.14),0_0_0_1px_var(--border)] sm:left-[var(--menu-left)] sm:w-72"
+    >
       <label className="flex h-11 items-center gap-2 border-b border-rule px-3">
         <Search className="size-4 text-muted" strokeWidth={1.75} />
         <span className="sr-only">Cari kategori</span>
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari kategori…" className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted" />
+        <input
+          autoFocus
+          value={q}
+          onChange={(e) => { setQ(e.target.value); setActive(0); }}
+          onKeyDown={onKey}
+          placeholder="Cari kategori…"
+          role="combobox"
+          aria-expanded
+          aria-controls="cat-list"
+          aria-autocomplete="list"
+          aria-activedescendant={order[at] !== undefined ? optId(order[at]) : undefined}
+          className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
+        />
       </label>
-      <div className="max-h-72 overflow-y-auto p-1">
-        {!needle && (
-          <button type="button" onClick={() => onPick("")} className={row(!value)}>
-            Semua kategori {!value && <Check className="size-4" strokeWidth={2} />}
-          </button>
-        )}
-        {(["expense", "income"] as const).map((k) => {
-          const list = found.filter((c) => c.kind === k);
-          return list.length ? (
+      <div id="cat-list" role="listbox" aria-label="Kategori" className="max-h-72 overflow-y-auto p-1">
+        {!needle && option("", "Semua kategori")}
+        {groups.map(({ k, list }) =>
+          list.length ? (
             <div key={k} role="group" aria-label={k === "expense" ? "Pengeluaran" : "Pemasukan"}>
-              <p className="px-3 pt-2 pb-1 text-[11px] text-muted">{k === "expense" ? "Pengeluaran" : "Pemasukan"}</p>
-              {list.map((c) => (
-                <button key={c.id} type="button" onClick={() => onPick(String(c.id))} className={row(value === String(c.id))}>
-                  <span className="truncate">{c.name}</span>
-                  {value === String(c.id) && <Check className="size-4 shrink-0" strokeWidth={2} />}
-                </button>
-              ))}
+              <p aria-hidden className="px-3 pt-2 pb-1 text-[11px] text-muted">{k === "expense" ? "Pengeluaran" : "Pemasukan"}</p>
+              {list.map((c) => option(String(c.id), c.name))}
             </div>
-          ) : null;
-        })}
+          ) : null,
+        )}
         {found.length === 0 && <p className="px-3 py-3 text-sm text-muted">Tidak ditemukan.</p>}
       </div>
       <Link href="/transaksi/kategori" className="flex h-11 items-center justify-between border-t border-rule px-4 text-sm text-ink-2 transition-colors hover:bg-field hover:text-ink">
