@@ -43,7 +43,9 @@ export default async function JatahPage({ searchParams }: PageProps<"/jatah">) {
   const named = (l: BudgetLine): Line => ({ ...l, name: cats.get(l.categoryId)!.name, group: cats.get(l.categoryId)!.group, sortOrder: cats.get(l.categoryId)!.sortOrder });
   const planned = d.lines.filter((l) => l.budget > 0).map(named);
   const over = planned.filter((l) => l.actual > l.budget).sort((a, b) => b.actual - b.budget - (a.actual - a.budget));
-  const near = planned.filter((l) => l.actual <= l.budget && (l.used ?? 0) >= 0.9).sort((a, b) => a.left - b.left);
+  // Used to the rupiah (a rent or a bill paid in full) is the plan working, not a warning.
+  const exact = planned.filter((l) => l.actual === l.budget);
+  const near = planned.filter((l) => l.actual < l.budget && (l.used ?? 0) >= 0.9).sort((a, b) => a.left - b.left);
   const safe = planned.filter((l) => (l.used ?? 0) < 0.9).sort((a, b) => b.left - a.left);
   const label = monthName(month);
 
@@ -116,6 +118,22 @@ export default async function JatahPage({ searchParams }: PageProps<"/jatah">) {
               <ul>{near.map((l) => <Watch key={l.categoryId} line={l} tone="warn" />)}</ul>
             </Card>
           )}
+          {exact.length > 0 && (
+            <details className="group mt-3 overflow-hidden rounded-2xl border border-line bg-surface">
+              <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 py-3 sm:px-5 [&::-webkit-details-marker]:hidden">
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--pill-pos-bg)] text-[var(--pill-pos-ink)]">
+                  <Check className="size-3.5" strokeWidth={2.5} aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-medium">Pas jatah <span className="font-normal text-muted">{exact.length}</span></span>
+                  <span className="block truncate text-[13px] text-muted">{exact.map((l) => l.name).join(", ")}</span>
+                </span>
+                <span className="num shrink-0 text-right text-[15px] font-medium">{rp(exact.reduce((a, l) => a + l.actual, 0))}</span>
+                <ChevronDown className="size-4 shrink-0 text-muted transition-transform group-open:rotate-180" strokeWidth={1.75} />
+              </summary>
+              <ul className="border-t border-rule">{exact.map((l) => <Watch key={l.categoryId} line={l} />)}</ul>
+            </details>
+          )}
           {safe.length > 0 && (
             <details className="group mt-3 overflow-hidden rounded-2xl border border-line bg-surface">
               <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 py-3 sm:px-5 [&::-webkit-details-marker]:hidden">
@@ -161,7 +179,7 @@ function Watch({ line: l, tone }: { line: Line; tone?: "neg" | "warn" }) {
       <div className="flex items-baseline justify-between gap-3">
         <span className="min-w-0 truncate text-[15px]">{l.name}</span>
         <span className={cn("num shrink-0 text-[15px] font-medium", tone === "neg" ? "text-neg" : tone === "warn" ? "text-warn" : "text-ink-2")}>
-          {isOver ? `lebih ${rp(l.actual - l.budget)}` : `sisa ${rp(l.left)}`}
+          {isOver ? `lebih ${rp(l.actual - l.budget)}` : l.actual === l.budget ? "pas" : `sisa ${rp(l.left)}`}
         </span>
       </div>
       <p className="num mt-0.5 text-[13px] text-muted">{rp(l.actual)} dari {rp(l.budget)}</p>

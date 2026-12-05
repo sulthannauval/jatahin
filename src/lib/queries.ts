@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, ilike, isNotNull, isNull, lt, lte, or, sql } f
 import { alias } from "drizzle-orm/pg-core";
 import type { DB } from "./db";
 import { billPayments, budgets, categories, potAdjustments, pots, savingPlans, settings, transactions, transfers } from "./db/schema";
-import { comparePeriods, cumulative } from "./report";
+import { comparePeriods, cumulative, type Range } from "./report";
 import { addMonths, daysInMonth, monthStart, today as todayFn } from "./dates";
 import { frequentEntries } from "./quick";
 import {
@@ -320,6 +320,28 @@ export async function countTransactions(db: DB) {
   return r.n;
 }
 
+function rangeCatSums(db: DB, r: Range) {
+  return db
+    .select({ categoryId: transactions.categoryId, total: sql<string>`sum(${transactions.amount})` })
+    .from(transactions)
+    .where(and(gte(transactions.date, r.from), lte(transactions.date, r.to)))
+    .groupBy(transactions.categoryId);
+}
+
+function summarizeRange(rows: { categoryId: number; total: string }[], infos: CatInfo[]) {
+  return summarizeMonth(rows.map((r) => ({ month: "cut", categoryId: r.categoryId, total: Number(r.total) })), infos, "cut");
+}
+
+/**
+ * Last month over the same days as this month so far (1–5 Nov on 5 Des), or the whole of it once this month is over.
+ * Beranda compares against this so an early-month figure is not set against a full month.
+ */
+export async function getPrevCut(db: DB, month: string, todayDate = todayFn()) {
+  const p = comparePeriods(month, todayDate);
+  const [cats, rows] = await Promise.all([getCategories(db, true), rangeCatSums(db, p.prev)]);
+  return { ...p, prevCut: summarizeRange(rows, cats.map(toCatInfo)) };
+}
+
 /**
  * What Laporan adds to the dashboard figures: last month cut to the same days (while this month runs), spending day by
  * day for both months, and how much of this month's spending paid tagihan.
@@ -329,11 +351,7 @@ export async function getReport(db: DB, month: string, todayDate = todayFn()) {
   const prevMonth = addMonths(month, -1);
   const [cats, prevSums, daily, [bill]] = await Promise.all([
     getCategories(db, true),
-    db
-      .select({ categoryId: transactions.categoryId, total: sql<string>`sum(${transactions.amount})` })
-      .from(transactions)
-      .where(and(gte(transactions.date, p.prev.from), lte(transactions.date, p.prev.to)))
-      .groupBy(transactions.categoryId),
+    rangeCatSums(db, p.prev),
     db
       .select({ date: transactions.date, total: sql<string>`sum(${transactions.amount})` })
       .from(transactions)
@@ -346,8 +364,7 @@ export async function getReport(db: DB, month: string, todayDate = todayFn()) {
       .innerJoin(transactions, eq(transactions.id, billPayments.transactionId))
       .where(and(gte(transactions.date, p.cur.from), lte(transactions.date, p.cur.to))),
   ]);
-  const infos = cats.map(toCatInfo);
-  const prevCut = summarizeMonth(prevSums.map((r) => ({ month: "cut", categoryId: r.categoryId, total: Number(r.total) })), infos, "cut");
+  const prevCut = summarizeRange(prevSums, cats.map(toCatInfo));
   const byDate = new Map(daily.map((r) => [r.date, Number(r.total)]));
   return {
     ...p,
