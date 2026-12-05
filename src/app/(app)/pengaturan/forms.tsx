@@ -66,9 +66,13 @@ export function ImportForm({ hasData }: { hasData: boolean }) {
         <input type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" required onChange={(e) => setName(e.target.files?.[0]?.name ?? "")} />
       </label>
       {hasData && (
-        <label className="flex items-start gap-2 text-sm text-ink-2">
-          <input type="checkbox" name="replace" className="mt-0.5 size-4 accent-current" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
-          <span>Hapus semua data lama dan ganti dengan isi file ini</span>
+        // The one choice here that deletes data: the whole row is the target, in the warning colours.
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl bg-[var(--pill-neg-bg)] px-4 py-3 text-[var(--pill-neg-ink)]">
+          <input type="checkbox" name="replace" className="size-5 shrink-0 cursor-pointer accent-[var(--neg)]" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+          <span className="text-sm leading-5">
+            <span className="block font-semibold">Hapus semua data lama</span>
+            <span className="block text-[13px]">dan ganti dengan isi file ini</span>
+          </span>
         </label>
       )}
       {hasData && replace && (

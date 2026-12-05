@@ -128,7 +128,8 @@ export function MobileBar() {
   const native = useNativeApp();
   return (
     <div className="mb-4 flex h-10 items-center justify-between md:hidden">
-      <Link href="/" className="flex items-center gap-1.5">
+      {/* The logo looks small but taps as a 44px-high target */}
+      <Link href="/" className="-ml-2 flex h-11 items-center gap-1.5 rounded-full px-2">
         <Mark className="size-[18px]" />
         <span className="text-[15px] font-medium">Jatahin!</span>
       </Link>
