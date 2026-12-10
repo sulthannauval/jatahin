@@ -14,6 +14,9 @@ class MandiriParser : EmoneyParser {
 
     private companion object {
         const val MAX_LOG_RECORDS = 32
+        // Mandiri keeps the last 20 transactions on newer cards, 10 on older ones.
+        const val MAX_SFI_RECORDS = 20
+        val TOP_UP_TYPES = setOf(100, 256, 336)
     }
 
     private val STANDARD_AID = byteArrayOf(0xA0.toByte(), 0x00, 0x00, 0x00, 0x18, 0x30, 0x00, 0x01)
@@ -82,79 +85,88 @@ class MandiriParser : EmoneyParser {
     private fun readHistory(channel: ApduChannel, log: StringBuilder): List<Transaction> {
         val history = mutableListOf<Transaction>()
         try {
-            val newLogBuilder = StringBuilder()
-            for (i in 0 until MAX_LOG_RECORDS) {
-                val cmdNew = byteArrayOf(0x00, 0xD1.toByte(), i.toByte(), 0x00, 0x00)
-                val resp = channel.transceive(cmdNew)
-                if (!resp.isSuccess()) break
-                val data = resp.payload()
-                if (data.all { it == 0.toByte() }) break
-                newLogBuilder.append(data.toHexString())
+            // Card info (card number). Read only for the raw data view.
+            channel.transceive(hex("00B300003F"))
+
+            // Newer cards keep the log as records in SFI 4 (P2 24) or SFI 8 (P2 44).
+            for (p2 in intArrayOf(0x24, 0x44)) {
+                for (rec in 1..MAX_SFI_RECORDS) {
+                    val resp = channel.transceive(byteArrayOf(0x00, 0xB2.toByte(), rec.toByte(), p2.toByte(), 0x00))
+                    if (!resp.isSuccess()) break
+                    val data = resp.payload()
+                    if (data.isEmpty()) break
+                    sfiRecord(data)?.let { history.add(it) }
+                }
+                if (history.isNotEmpty()) {
+                    log.append("Mandiri log: ${history.size} catatan dari P2 %02X\n".format(p2))
+                    return history
+                }
             }
 
+            // Older cards: 00 D1 returns 24-byte records.
+            val newLogBuilder = StringBuilder()
+            for (i in 0 until MAX_LOG_RECORDS) {
+                val resp = channel.transceive(byteArrayOf(0x00, 0xD1.toByte(), i.toByte(), 0x00, 0x00))
+                if (!resp.isSuccess()) break
+                val data = resp.payload()
+                if (data.isEmpty() || data.all { it == 0.toByte() }) break
+                newLogBuilder.append(data.toHexString())
+            }
             val newLogStr = newLogBuilder.toString()
             if (newLogStr.isNotEmpty() && newLogStr.length % 48 == 0) {
                 for (j in 0 until newLogStr.length step 48) {
-                    val record = newLogStr.substring(j, j + 48)
-                    val dateObj = parseDate(record.substring(0, 6), record.substring(6, 12)) ?: continue
-
-                    val terminalIdHex = record.substring(14, 28)
-                    var terminalIdAscii = ""
-                    try {
-                        val bytes = terminalIdHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-                        terminalIdAscii = String(bytes, Charsets.US_ASCII).replace(Regex("[^\\x20-\\x7E]"), "").trim()
-                    } catch (_: Exception) {}
-                    val location = if (terminalIdAscii.length >= 3) terminalIdAscii else terminalIdHex
-
-                    val typeInt = record.substring(28, 32).toIntOrNull() ?: 0
-                    val isTopUp = typeInt == 100
-                    val amount = reverseHex(record.substring(32, 40)).toLongOrNull(16)?.toDouble() ?: 0.0
-
-                    val formattedDate = TxDates.format(dateObj)
-                    history.add(
-                        Transaction(
-                            formattedDate, amount, if (isTopUp) "Top Up" else "Payment",
-                            location.takeIf { it.isNotBlank() }, terminalIdHex
-                        )
-                    )
+                    d1Record(newLogStr.substring(j, j + 48))?.let { history.add(it) }
                 }
             }
-
             if (history.isNotEmpty()) return history.distinctBy { "${it.date}_${it.amount}" }
 
-            for (i in 0..9) {
-                val cmdOld = byteArrayOf(0x00, 0xB2.toByte(), i.toByte(), 0x00, 0x00)
-                val resp = channel.transceive(cmdOld)
-                if (!resp.isSuccess() || resp.size < 32) continue
-
-                val recordData = resp.sliceArray(0 until 30)
-                try {
-                    fun bcd(b: Byte) = Integer.parseInt(byteArrayOf(b).toHexString(), 10)
-                    val cal = java.util.Calendar.getInstance(TxDates.JAKARTA)
-                    val month = bcd(recordData[1]) - 1
-                    val day = bcd(recordData[2])
-                    cal.set(
-                        bcd(recordData[0]) + 2000, if (month < 0) 0 else month, if (day < 1) 1 else day,
-                        bcd(recordData[3]), bcd(recordData[4]), bcd(recordData[5])
-                    )
-                    cal.set(java.util.Calendar.MILLISECOND, 0)
-
-                    val amount = ByteBuffer.wrap(recordData.sliceArray(10..13)).order(ByteOrder.BIG_ENDIAN).int.toDouble()
-                    val isTopUp = recordData.sliceArray(18..29).toHexString().contains("64")
-
-                    if (amount > 0) {
-                        history.add(Transaction(TxDates.format(cal.time), amount, if (isTopUp) "Top Up" else "Payment"))
-                    }
-                } catch (e: NumberFormatException) {
-                    log.append("Mandiri old log #$i bukan BCD, dilewati\n")
-                }
-            }
-
+            // Last try, logged for the raw data view: a 16-byte log entry.
+            channel.transceive(hex("00B7000010"))
         } catch (e: Exception) {
             log.append("Mandiri Hist Err: ${e.message}\n")
         }
-        return history.distinctBy { "${it.date}_${it.amount}" }
+        return history
     }
+
+    /** date DDMMYY, time HHMMSS (BCD), type LE 2, amount LE 4, balance after LE 4, terminal 4. */
+    internal fun sfiRecord(d: ByteArray): Transaction? {
+        if (d.size < 20) return null
+        val raw = d.sliceArray(0 until 6).toHexString()
+        if (raw == "000000000000" || raw == "FFFFFFFFFFFF") return null
+        val date = parseDate(raw.substring(0, 6), raw.substring(6, 12)) ?: return null
+        val type = le(d, 6, 2).toInt()
+        val amount = le(d, 8, 4)
+        if (amount <= 0) return null
+        return Transaction(
+            TxDates.format(date), amount.toDouble(),
+            if (type in TOP_UP_TYPES) "Top Up" else "Payment",
+            terminalId = d.sliceArray(16 until 20).toHexString()
+        )
+    }
+
+    private fun d1Record(record: String): Transaction? {
+        val dateObj = parseDate(record.substring(0, 6), record.substring(6, 12)) ?: return null
+        val terminalIdHex = record.substring(14, 28)
+        val ascii = try {
+            String(terminalIdHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), Charsets.US_ASCII)
+                .replace(Regex("[^\\x20-\\x7E]"), "").trim()
+        } catch (_: Exception) { "" }
+        val location = if (ascii.length >= 3) ascii else terminalIdHex
+        val isTopUp = (record.substring(28, 32).toIntOrNull() ?: 0) == 100
+        val amount = reverseHex(record.substring(32, 40)).toLongOrNull(16)?.toDouble() ?: 0.0
+        return Transaction(
+            TxDates.format(dateObj), amount, if (isTopUp) "Top Up" else "Payment",
+            location.takeIf { it.isNotBlank() }, terminalIdHex
+        )
+    }
+
+    private fun le(d: ByteArray, at: Int, n: Int): Long {
+        var v = 0L
+        for (i in 0 until n) v = v or ((d[at + i].toLong() and 0xFF) shl (8 * i))
+        return v
+    }
+
+    private fun hex(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     private fun parseDate(dateHex: String, timeHex: String): java.util.Date? {
         try {
@@ -165,9 +177,10 @@ class MandiriParser : EmoneyParser {
             val h = Integer.parseInt(timeHex.substring(0, 2), 10)
             val min = Integer.parseInt(timeHex.substring(2, 4), 10)
             val s = Integer.parseInt(timeHex.substring(4, 6), 10)
+            if (d !in 1..31 || m !in 0..11 || h > 23 || min > 59 || s > 59) return null
 
             val cal = java.util.Calendar.getInstance(TxDates.JAKARTA)
-            cal.set(y, if (m < 0) 0 else m, if (d < 1) 1 else d, h, min, s)
+            cal.set(y, m, d, h, min, s)
             cal.set(java.util.Calendar.MILLISECOND, 0)
             return cal.time
         } catch (e: Exception) {
