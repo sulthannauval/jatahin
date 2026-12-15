@@ -15,6 +15,28 @@ A personal finance app for one owner: monthly budgets, savings kept apart, recur
 > [!NOTE]
 > A personal project built around one person's way of managing money. It is not a general-purpose product and is not designed for multiple users. The interface is in Indonesian. Feel free to borrow ideas.
 
+## Screenshots
+
+The data below is a made-up month for a fictional owner.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/beranda-desktop-dark.webp">
+  <img src="docs/screenshots/beranda-desktop-light.webp" alt="Beranda on a 1280 px screen: Saldo Kantong Utama, the part held for tagihan, the other kantong, the month's income and spending, the jatah and the latest entries" width="100%">
+</picture>
+
+| Beranda | Catat transaksi | Jatah | Laporan |
+| --- | --- | --- | --- |
+| <img src="docs/screenshots/beranda-phone-light.webp" alt="Beranda on a phone, light theme" width="200"> | <img src="docs/screenshots/catat-phone-light.webp" alt="The Catat transaksi sheet with an expense filled in, light theme" width="200"> | <img src="docs/screenshots/jatah-phone-light.webp" alt="Jatah on a phone, light theme" width="200"> | <img src="docs/screenshots/laporan-phone-light.webp" alt="Laporan on a phone, light theme" width="200"> |
+| <img src="docs/screenshots/beranda-phone-dark.webp" alt="Beranda on a phone, dark theme" width="200"> | <img src="docs/screenshots/catat-phone-dark.webp" alt="The Catat transaksi sheet, dark theme" width="200"> | <img src="docs/screenshots/jatah-phone-dark.webp" alt="Jatah on a phone, dark theme" width="200"> | <img src="docs/screenshots/laporan-phone-dark.webp" alt="Laporan on a phone, dark theme" width="200"> |
+
+<details>
+<summary>Desktop: Catat transaksi and Laporan</summary>
+
+<img src="docs/screenshots/catat-desktop-dark.webp" alt="The Catat transaksi sheet on a 1280 px screen, dark theme" width="100%">
+<img src="docs/screenshots/laporan-desktop-light.webp" alt="Laporan on a 1280 px screen: spending so far against the same days of last month, the pace chart and where the money went" width="100%">
+
+</details>
+
 ## Features
 
 | | |
@@ -63,7 +85,7 @@ Android app (Capacitor) ──► loads the same production site
 | [`src/lib/backup`](src/lib/backup) | The `.xlsx` format, used by download, restore and the weekly email. |
 | [`android`](android) | The Android shell, its two plugins (`EMoney`, `Updater`) and the vendored, read-only card reader in [`android/kue-reader`](android/kue-reader). |
 
-**Stack:** Next.js 16 · React 19 · TypeScript · Tailwind CSS 4 · Drizzle ORM · PostgreSQL / PGlite · Resend · Vitest · Capacitor 8
+**Stack:** Next.js 16 · React 19 · TypeScript · Tailwind CSS 4 · Drizzle ORM · PostgreSQL / PGlite · Resend · Vitest · Playwright · Capacitor 8
 
 ## Getting started
 
@@ -86,6 +108,7 @@ To bring in the old spreadsheet, upload it in **Pengaturan → Ekspor & impor**,
 | --- | --- |
 | `npm run dev` | Run migrations, then start the dev server |
 | `npm test` | Run the tests, including a check that imported figures match the spreadsheet (skipped without `.local/MoneyFlows.xlsx`) |
+| `npm run test:e2e` | Build, then run the Playwright test in Chromium on a throwaway PGlite database in `.data/e2e-pglite` (first run `npx playwright install chromium`) |
 | `npm run typecheck` | Generate route types and typecheck |
 | `npm run lint` | Lint |
 | `npm run build` | Run migrations, then build for production |
@@ -183,4 +206,8 @@ Locked out with no email? `npm run reset-password`, run against the same databas
 
 ## Contributing
 
-CI (`.github/workflows/ci.yml`) runs lint, typecheck, tests and a production build on every pull request and every push to `main`. It needs no secrets: the build migrates a throwaway PGlite database. Android changes also build a debug APK (`.github/workflows/android.yml`). Pull requests are squash-merged into `main`.
+CI (`.github/workflows/ci.yml`) runs lint, typecheck, tests and a production build on every pull request and every push to `main`. A second job runs the Playwright test ([`e2e/core-flow.spec.ts`](e2e/core-flow.spec.ts)): it signs in, records an expense, finds it in Transaksi and checks the Beranda balance. On failure the job uploads the report and traces. Neither job needs secrets: both use a throwaway PGlite database. Android changes also build a debug APK (`.github/workflows/android.yml`). Pull requests are squash-merged into `main`.
+
+## License
+
+[MIT](LICENSE) © 2026 Sulthan Nauval Abdillah. The vendored card reader in [`android/kue-reader`](android/kue-reader) keeps its own [Apache-2.0 license](android/kue-reader/LICENSE) and [NOTICE](android/kue-reader/NOTICE).

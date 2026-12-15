@@ -40,3 +40,34 @@ jobs:
       # Migrates a throwaway PGlite database in .data, then runs next build.
       - name: Build
         run: npm run build
+
+  e2e:
+    name: end-to-end (chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      # Seeds a throwaway PGlite database in .data/e2e-pglite, builds, serves with next start and runs the browser test.
+      - name: End-to-end test
+        run: npm run test:e2e
+
+      - name: Upload the report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14

@@ -22,3 +22,6 @@ npm-debug.log*
 .vercel
 # design tooling scratch
 /.taste-skill/
+# playwright
+/test-results/
+/playwright-report/
