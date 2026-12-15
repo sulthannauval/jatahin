@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "typecheck": "next typegen && tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node scripts/migrate.mjs",
@@ -36,6 +37,7 @@
   "devDependencies": {
     "@capacitor/cli": "8.6.0",
     "@electric-sql/pglite": "^0.5.12",
+    "@playwright/test": "1.66.0",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^24.19.2",
     "@types/react": "^19",
