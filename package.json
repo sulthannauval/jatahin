@@ -2,6 +2,7 @@
   "name": "jatahin",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "dev": "node scripts/migrate.mjs && next dev",
     "build": "node scripts/migrate.mjs && next build",

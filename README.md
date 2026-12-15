@@ -184,3 +184,7 @@ Locked out with no email? `npm run reset-password`, run against the same databas
 ## Contributing
 
 CI (`.github/workflows/ci.yml`) runs lint, typecheck, tests and a production build on every pull request and every push to `main`. It needs no secrets: the build migrates a throwaway PGlite database. Android changes also build a debug APK (`.github/workflows/android.yml`). Pull requests are squash-merged into `main`.
+
+## License
+
+[MIT](LICENSE) © 2026 Sulthan Nauval Abdillah. The vendored card reader in [`android/kue-reader`](android/kue-reader) keeps its own [Apache-2.0 license](android/kue-reader/LICENSE) and [NOTICE](android/kue-reader/NOTICE).
