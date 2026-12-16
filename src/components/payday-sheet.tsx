@@ -1,10 +1,10 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Check, Loader2 } from "lucide-react";
+import { Check, Loader2, X } from "lucide-react";
 import { recordPayday } from "@/app/bill-actions";
 import type { BillReminders } from "@/lib/bill-queries";
-import { monthName, shortDate, today } from "@/lib/dates";
+import { monthLabel, monthName, shortDate, today } from "@/lib/dates";
 import { groupDigits, rp } from "@/lib/money";
 import { cn } from "@/lib/cn";
 import { Dialog } from "./form-kit";
@@ -34,21 +34,24 @@ function PaydayForm({ data, onDone, salaryAmount }: { data: Payday; onDone: () =
   const { toast } = useTx();
   // The salary is recorded in the record sheet, never here: this sheet is the step after it.
   const s = data.salary;
-  const [lines, setLines] = useState(() => new Map(data.bills.map((b) => [b.id, { on: true, amount: fmt(b.lastAmount) }])));
+  const [lines, setLines] = useState(() => new Map(data.bills.map((b) => [b.id, { on: true, skip: false, amount: fmt(b.lastAmount) }])));
   const [savingOn, setSavingOn] = useState(!!data.saving);
   const [savingPot, setSavingPot] = useState(data.saving?.pots[0]?.id ?? 0);
   const [saving, setSaving] = useState(fmt(data.saving?.amount ?? null));
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
-  const set = (id: number, patch: Partial<{ on: boolean; amount: string }>) =>
+  const set = (id: number, patch: Partial<{ on: boolean; skip: boolean; amount: string }>) =>
     setLines((m) => new Map(m).set(id, { ...m.get(id)!, ...patch }));
   const chosen = data.bills.filter((b) => lines.get(b.id)!.on);
+  // Unticked is "not now", still reminded; skipped settles the month with no transaction.
+  const skipped = data.bills.filter((b) => { const l = lines.get(b.id)!; return !l.on && l.skip; });
+  const short = monthLabel(data.month, true).split(" ")[0];
   const billSum = chosen.reduce((sum, b) => sum + digits(lines.get(b.id)!.amount), 0);
   // Just saved in the record sheet, or already recorded this payday: shown so "Sisa untuk belanja" means something.
   const salaryIn = salaryAmount ?? (s.recordedOn ? s.amount ?? 0 : 0);
   const toSaving = savingOn && data.saving ? digits(saving) : 0;
-  const count = chosen.length + (savingOn && data.saving ? 1 : 0);
+  const count = chosen.length + skipped.length + (savingOn && data.saving ? 1 : 0);
 
   const save = () => {
     setError(null);
@@ -58,6 +61,7 @@ function PaydayForm({ data, onDone, salaryAmount }: { data: Payday; onDone: () =
         date: today(),
         salary: null,
         bills: chosen.map((b) => ({ billId: b.id, amount: lines.get(b.id)!.amount })),
+        skip: skipped.map((b) => b.id),
         saving: savingOn && data.saving ? { potId: savingPot, amount: saving } : null,
       });
       if (r.ok) { toast(r.message ?? "Tersimpan"); onDone(); } else setError(r.error);
@@ -75,18 +79,20 @@ function PaydayForm({ data, onDone, salaryAmount }: { data: Payday; onDone: () =
       {/* Tagihan */}
       <div className={cn("flex items-baseline justify-between gap-3", salaryIn > 0 && "mt-4")}>
         <h3 className="text-sm font-medium">Tagihan pas gajian</h3>
-        <span className="num text-[13px] text-muted">{chosen.length} · {rp(billSum)}</span>
+        <span className="num text-[13px] text-muted">{chosen.length} · {rp(billSum)}{skipped.length > 0 && ` · ${skipped.length} dilewati`}</span>
       </div>
       <ul className="-mx-5 mt-1 divide-y divide-rule">
         {data.bills.map((b) => {
           const l = lines.get(b.id)!;
           const changed = b.lastAmount !== null && l.amount !== "" && digits(l.amount) !== b.lastAmount;
           return (
-            <li key={b.id} className={cn("flex min-h-14 items-center gap-3 px-5 py-2", !l.on && "opacity-55")}>
-              <Tick on={l.on} onChange={(on) => set(b.id, { on })} label={`Bayar ${b.name}`} />
-              <span className="min-w-0 flex-1">
+            <li key={b.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
+              <Tick on={l.on} onChange={(on) => set(b.id, { on, skip: false })} label={`Bayar ${b.name}`} />
+              <span className={cn("min-w-0 flex-1", !l.on && !l.skip && "opacity-55")}>
                 <span className="block truncate text-sm">{b.name}</span>
-                {changed ? (
+                {l.skip ? (
+                  <span className="block text-xs text-muted">{monthName(data.month)} tidak dibayar</span>
+                ) : changed ? (
                   <span className="num block text-xs text-[var(--pill-warn-ink)]">bulan lalu {rp(b.lastAmount!)}</span>
                 ) : b.note ? (
                   <span className="block truncate text-xs text-muted">{b.note}</span>
@@ -94,16 +100,37 @@ function PaydayForm({ data, onDone, salaryAmount }: { data: Payday; onDone: () =
                   <span className="block text-xs text-[var(--pill-warn-ink)]">Isi nominal</span>
                 ) : null}
               </span>
-              <label className="sr-only" htmlFor={`pd-bill-${b.id}`}>Nominal {b.name}</label>
-              <input
-                id={`pd-bill-${b.id}`}
-                inputMode="numeric"
-                value={l.amount}
-                disabled={!l.on}
-                placeholder="Rp 0"
-                onChange={(e) => set(b.id, { amount: groupDigits(e.target.value) })}
-                className={amountInput}
-              />
+              {l.on ? (
+                <>
+                  <label className="sr-only" htmlFor={`pd-bill-${b.id}`}>Nominal {b.name}</label>
+                  <input
+                    id={`pd-bill-${b.id}`}
+                    inputMode="numeric"
+                    value={l.amount}
+                    placeholder="Rp 0"
+                    onChange={(e) => set(b.id, { amount: groupDigits(e.target.value) })}
+                    className={amountInput}
+                  />
+                </>
+              ) : l.skip ? (
+                <button
+                  type="button"
+                  onClick={() => set(b.id, { skip: false })}
+                  aria-label={`Batal lewati ${b.name} ${monthName(data.month)}`}
+                  className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--pill-warn-bg)] px-3 text-[13px] font-semibold text-[var(--pill-warn-ink)]"
+                >
+                  Dilewati <X className="size-3.5" strokeWidth={2.5} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => set(b.id, { skip: true })}
+                  aria-label={`Lewati ${b.name} ${monthName(data.month)}`}
+                  className="h-9 shrink-0 cursor-pointer rounded-full border border-control bg-surface px-3 text-[13px] font-semibold"
+                >
+                  Lewati {short}
+                </button>
+              )}
             </li>
           );
         })}
