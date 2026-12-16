@@ -1,15 +1,16 @@
 "use server";
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { requireSession } from "@/lib/auth/dal";
 import { getDb } from "@/lib/db";
-import { billPayments, bills, categories, pots, settings, transactions, transfers } from "@/lib/db/schema";
-import { isDateKey, isMonthKey, monthName, monthStart } from "@/lib/dates";
+import { billPayments, bills, categories, pots, settings, transactions } from "@/lib/db/schema";
+import { isDateKey, isMonthKey, monthName } from "@/lib/dates";
 import { parseAmount } from "@/lib/money";
 import { periodFor } from "@/lib/bills";
 import { loadBills, paymentChoices, similarPayments } from "@/lib/bill-queries";
 import { linkPayment, unlinkPayment } from "@/lib/bill-writes";
+import { writePayday } from "@/lib/payday-writes";
 import type { ActionResult } from "./actions";
 
 const fail = (error: string): ActionResult => ({ ok: false, error });
@@ -143,6 +144,8 @@ export type PaydayInput = {
   date: string;
   salary: { categoryId: number; amount: string } | null;
   bills: { billId: number; amount: string }[];
+  /** Tagihan skipped this month, with no transaction. */
+  skip?: number[];
   saving: { potId: number; amount: string } | null;
 };
 
@@ -168,41 +171,26 @@ export async function recordPayday(input: PaydayInput): Promise<ActionResult> {
   } catch (e) {
     return fail((e as Error).message);
   }
-  if (!salary && !lines.length && !saving) return fail("Belum ada yang dicentang.");
+  const skip = [...new Set(input.skip ?? [])].filter((id) => !lines.some((l) => l.billId === id));
+  if (!salary && !lines.length && !skip.length && !saving) return fail("Belum ada yang dicentang.");
   if (salary) {
     const [c] = await db.select({ kind: categories.kind }).from(categories).where(eq(categories.id, salary.categoryId));
     if (!c || c.kind !== "income") return fail("Pilih kategori gaji.");
   }
   const chosen = all.filter((b) => lines.some((l) => l.billId === b.id));
-  if (chosen.length !== lines.length) return fail("Ada tagihan yang sudah dihapus. Tutup lalu buka lagi.");
+  if (chosen.length !== lines.length || !skip.every((id) => all.some((b) => b.id === id))) return fail("Ada tagihan yang sudah dihapus. Tutup lalu buka lagi.");
   if (saving) {
     const [p] = await db.select({ kind: pots.kind }).from(pots).where(eq(pots.id, saving.potId));
     if (!p) return fail("Kantong tabungan tidak ditemukan.");
   }
 
-  const count = await db.transaction(async (tx) => {
-    // A tagihan settled in the meantime (another tab, a reminder) is left as it is.
-    const done = new Set(
-      (await tx.select({ billId: billPayments.billId }).from(billPayments).where(and(eq(billPayments.month, monthStart(month)), inArray(billPayments.billId, chosen.map((b) => b.id).concat(-1))))).map((r) => r.billId),
-    );
-    let n = 0;
-    if (salary) {
-      await tx.insert(transactions).values({ date, categoryId: salary.categoryId, potId: null, description: "Gaji", amount: salary.amount });
-      n++;
-    }
-    for (const l of lines) {
-      if (done.has(l.billId)) continue;
-      const b = chosen.find((x) => x.id === l.billId)!;
-      const [row] = await tx.insert(transactions).values({ date, categoryId: b.categoryId, potId: b.potId, description: b.name, amount: l.amount }).returning({ id: transactions.id });
-      await tx.insert(billPayments).values({ billId: b.id, month: monthStart(month), transactionId: row.id });
-      await tx.update(bills).set({ amount: null }).where(eq(bills.id, b.id));
-      n++;
-    }
-    if (saving) {
-      await tx.insert(transfers).values({ date, fromPotId: null, toPotId: saving.potId, amount: saving.amount, note: `Gajian ${monthName(month)}` });
-      n++;
-    }
-    return n;
+  const count = await writePayday(db, {
+    month,
+    date,
+    salary,
+    paid: lines.map((l) => ({ bill: chosen.find((b) => b.id === l.billId)!, amount: l.amount })),
+    skipped: skip,
+    saving,
   });
   refresh();
   return { ok: true, message: `Gajian ${monthName(month)}: ${count} catatan disimpan` };
