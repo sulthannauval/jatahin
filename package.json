@@ -18,9 +18,9 @@
     "import": "tsx scripts/import-xlsx.mts"
   },
   "dependencies": {
-    "@capacitor/android": "8.6.0",
+    "@capacitor/android": "8.7.1",
     "@capacitor/app": "8.1.2",
-    "@capacitor/core": "8.6.0",
+    "@capacitor/core": "8.7.1",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",
     "jose": "^6.2.13",
@@ -35,7 +35,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.6.0",
+    "@capacitor/cli": "8.7.1",
     "@electric-sql/pglite": "^0.5.12",
     "@playwright/test": "1.66.0",
     "@tailwindcss/turbopack": "^4",
