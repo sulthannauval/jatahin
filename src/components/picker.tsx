@@ -60,12 +60,20 @@ export function Picker({
       .map((s) => ({ ...s, options: needle ? s.options.filter((o) => o.name.toLowerCase().includes(needle)) : s.options }))
       .filter((s) => s.options.length);
   }, [sections, q]);
-  const flat = useMemo(() => {
-    const seen = new Set<number>();
-    const out: PickerOption[] = [];
-    for (const s of filtered) for (const o of s.options) if (!seen.has(o.id)) { seen.add(o.id); out.push(o); }
-    return out;
-  }, [filtered]);
+  const { flat, optionMeta } = useMemo(() => {
+    const out: { option: PickerOption; domId: string }[] = [];
+    const meta = new Map<number, { idx: number; domId: string }>();
+    for (const [si, s] of filtered.entries()) {
+      for (const [oi, o] of s.options.entries()) {
+        if (!meta.has(o.id)) {
+          const domId = `${listId}-${si}-${oi}`;
+          meta.set(o.id, { idx: out.length, domId });
+          out.push({ option: o, domId });
+        }
+      }
+    }
+    return { flat: out, optionMeta: meta };
+  }, [filtered, listId]);
 
   useEffect(() => {
     if (open) requestAnimationFrame(() => (searchable ? searchRef.current : listRef.current)?.focus());
@@ -96,11 +104,9 @@ export function Picker({
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(flat.length - 1, i + 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
-    else if (e.key === "Enter") { e.preventDefault(); if (flat[active]) choose(flat[active].id); }
+    else if (e.key === "Enter") { e.preventDefault(); if (flat[active]) choose(flat[active].option.id); }
     else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); triggerRef.current?.focus(); }
   };
-
-  const optionIndex = new Map(flat.map((o, i) => [o.id, i]));
 
   return (
     <div>
@@ -137,25 +143,27 @@ export function Picker({
                 role="combobox"
                 aria-expanded
                 aria-controls={listId}
-                aria-activedescendant={flat[active] ? `${listId}-${flat[active].id}` : undefined}
+                aria-activedescendant={flat[active]?.domId}
                 className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
               />
             </label>
           )}
           <div ref={listRef} id={listId} role="listbox" tabIndex={-1} aria-label={label} className="max-h-64 overflow-y-auto p-1 outline-none">
             {filtered.length === 0 && <p className="px-3 py-3 text-sm text-muted">Tidak ditemukan.</p>}
-            {filtered.map((s) => (
+            {filtered.map((s, si) => (
               <div key={s.title} role="group" aria-label={s.title} className="pb-1">
                 {sections.length > 1 && <p className="px-3 pt-2 pb-1 text-[11px] text-muted">{s.title}</p>}
-                {s.options.map((o) => {
-                  const idx = optionIndex.get(o.id) ?? -1;
+                {s.options.map((o, oi) => {
+                  const meta = optionMeta.get(o.id);
+                  const idx = meta?.idx ?? -1;
+                  const domId = `${listId}-${si}-${oi}`;
                   const isActive = idx === active;
                   const isSel = o.id === value;
                   return (
                     <div
                       key={`${s.title}-${o.id}`}
-                      id={`${listId}-${o.id}`}
-                      data-index={idx}
+                      id={domId}
+                      data-index={domId === meta?.domId ? idx : undefined}
                       role="option"
                       aria-selected={isSel}
                       onMouseEnter={() => setActive(idx)}
@@ -182,7 +190,7 @@ export function Picker({
                   className="flex h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-4 text-left text-sm text-ink-2 transition-colors hover:bg-field hover:text-ink"
                 >
                   <Plus className="size-4 shrink-0" strokeWidth={2} />
-                  <span className="truncate">{q.trim() && !flat.some((o) => o.name.toLowerCase() === q.trim().toLowerCase()) ? `Buat “${q.trim()}”` : createLabel}</span>
+                  <span className="truncate">{q.trim() && !flat.some(({ option }) => option.name.toLowerCase() === q.trim().toLowerCase()) ? `Buat “${q.trim()}”` : createLabel}</span>
                 </button>
               )}
               {onManage && (

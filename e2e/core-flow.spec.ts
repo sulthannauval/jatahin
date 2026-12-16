@@ -28,7 +28,17 @@ test("log in, record an expense, find it in Transaksi and see the balance drop",
   await expect(sheet.getByRole("radio", { name: "Pengeluaran" })).toHaveAttribute("aria-checked", "true");
   await sheet.getByLabel("Nominal").fill(String(expense));
   await sheet.getByRole("button", { name: /^Kategori/ }).click();
-  // A category can sit under "Sering digunakan" and under its group, so pick it from its group.
+  // A category can sit under "Sering digunakan" and under its group, so every option needs a unique id.
+  const optionIds = await sheet
+    .getByRole("listbox", { name: "Kategori" })
+    .getByRole("option")
+    .evaluateAll((els) => els.map((el) => el.id));
+  expect(optionIds.length).toBeGreaterThan(1);
+  expect(optionIds.every(Boolean)).toBe(true);
+  expect(new Set(optionIds).size).toBe(optionIds.length);
+  const activeId = await sheet.getByPlaceholder("Cari kategori…").getAttribute("aria-activedescendant");
+  expect(activeId).toBeTruthy();
+  await expect(sheet.locator(`[id="${activeId}"]`)).toHaveCount(1);
   await sheet.getByRole("group", { name: "Kebutuhan" }).getByRole("option", { name: "Makan" }).click();
   await expect(sheet.getByRole("button", { name: /^Kategori/ })).toContainText("Makan");
   await sheet.locator("#tx-desc").fill(note);
