@@ -192,8 +192,8 @@ describe("spreadsheet import", () => {
     { sheet: "Daily Log", data: [[null, "Tanggal"], ...log] as never },
   ];
   it("drops the time of an Excel serial date and rounds a goal target", () => {
-    // 46014.75 is 24 Dec 2025 at 18:00.
-    const d = parseWorkbook(book([[null, 46014.75, null, "Makan", "nasi", null, 25_000]], [[null, "Liburan", 1_500_000.6]]));
+    // 46015.75 is 24 Dec 2025 at 18:00.
+    const d = parseWorkbook(book([[null, 46015.75, null, "Makan", "nasi", null, 25_000]], [[null, "Liburan", 1_500_000.6]]));
     expect(d.transactions[0].date).toBe("2025-12-24");
     expect(d.pots.find((p) => p.name === "Liburan")?.target).toBe(1_500_001);
   });
