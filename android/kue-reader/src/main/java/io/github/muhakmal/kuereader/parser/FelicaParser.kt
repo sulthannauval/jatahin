@@ -33,7 +33,10 @@ class FelicaParser : EmoneyParser {
 
             if (resp.size > 12 && resp[10] == 0x00.toByte() && resp[11] == 0x00.toByte()) {
                 val numBlocks = resp[12].toInt() and 0xFF
-                val history = mutableListOf<Transaction>()
+                // Each block holds the balance after that entry, newest first. Changed for Jatahin: the amount is the
+                // change from the entry before it (the blocks have no amount of their own), so the oldest block read
+                // only gives the balance it started from.
+                val entries = mutableListOf<Pair<java.util.Date, Int>>()
                 var currentBalance: Double? = null
 
                 var offset = 13
@@ -54,10 +57,11 @@ class FelicaParser : EmoneyParser {
                         cal.set(year, if (month > 0) month - 1 else 0, if (day > 0) day else 1, 0, 0, 0)
                         cal.set(java.util.Calendar.MILLISECOND, 0)
 
-                        history.add(Transaction(TxDates.format(cal.time), bal.toDouble(), "Transit / Retail"))
+                        entries.add(cal.time to bal)
                         offset += 16
                     }
                 }
+                val history = historyFromBalances(entries)
 
                 CardData(
                     cardName = "FeliCa (KMT / Transit)",
@@ -77,12 +81,21 @@ class FelicaParser : EmoneyParser {
                 )
             }
         } catch (e: Exception) {
+            e.rethrowIfLost()
             logBuilder.append("FeliCa Error: ${e.message}\n")
             null
         } finally {
             try { nfcF.close() } catch (_: Exception) {}
         }
     }
+
+    /** Newest first: each entry's amount is its balance minus the one before it; a rise is a top up. */
+    internal fun historyFromBalances(entries: List<Pair<Date, Int>>): List<Transaction> =
+        entries.zipWithNext().mapNotNull { (cur, prev) ->
+            val diff = cur.second - prev.second
+            if (diff == 0) null
+            else Transaction(TxDates.format(cur.first), kotlin.math.abs(diff).toDouble(), if (diff > 0) "Top Up" else "Payment")
+        }
 
     private fun buildReadWithoutEncryptionCmd(idm: ByteArray, serviceCode: ByteArray, numBlocks: Int): ByteArray {
         val size = 14 + (numBlocks * 2)

@@ -46,6 +46,7 @@ class TapCashParser : EmoneyParser {
                 balanceKnown = true
             )
         } catch (e: Exception) {
+            e.rethrowIfLost()
             log.append("TapCash Error: ${e.message}\n")
         }
         return null
@@ -76,6 +77,7 @@ class TapCashParser : EmoneyParser {
                 offset += page.size
             }
         } catch (e: Exception) {
+            e.rethrowIfLost()
             log.append("TapCash Hist Err: ${e.message}\n")
         }
         return records.mapNotNull { decodeLogRecord(it) }.distinctBy { "${it.date}_${it.amount}_${it.type}" }

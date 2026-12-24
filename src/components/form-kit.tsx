@@ -1,20 +1,34 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { ActionResult } from "@/app/actions";
 import { groupDigits } from "@/lib/money";
 import { useTx } from "@/components/tx-context";
 import { Input } from "@/components/ui";
 
-/** useActionState that toasts the result and runs onOk. */
+/**
+ * useActionState that toasts the result and runs onOk. Returns an onSubmit handler rather than a form action:
+ * React resets a form after its action runs, which would wipe what was typed when the server sends back an error.
+ * Submitting by hand keeps the fields as they are; on success the dialog closes anyway.
+ */
 export function useFormAction(fn: (p: ActionResult | null, fd: FormData) => Promise<ActionResult>, onOk?: () => void) {
   const { toast } = useTx();
-  return useActionState(async (prev: ActionResult | null, fd: FormData) => {
+  const [state, dispatch, pending] = useActionState(async (prev: ActionResult | null, fd: FormData) => {
     const r = await fn(prev, fd);
     if (r.ok) { toast(r.message ?? "Tersimpan"); onOk?.(); }
     return r;
   }, null);
+  return [state, submitWith(dispatch), pending] as const;
+}
+
+/** An onSubmit handler that sends the form to an action without React's reset afterwards. */
+export function submitWith(dispatch: (fd: FormData) => void) {
+  return (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
+    startTransition(() => dispatch(fd));
+  };
 }
 
 /** A bottom sheet on the phone, a centred dialog on wider screens. */

@@ -22,6 +22,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * In-app updates. The page finds a newer release on GitHub; this downloads its APK, checks the SHA-256 the
@@ -33,6 +34,9 @@ public class UpdaterPlugin extends Plugin {
 
     private static final String RELEASES = "https://github.com/sulthannauval/jatahin/releases/download/";
     private static final long MAX_BYTES = 200L * 1024 * 1024;
+
+    /** One download at a time: two would write the same file and open the installer twice. */
+    private final AtomicBoolean busy = new AtomicBoolean(false);
 
     private boolean allowed() {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getContext().getPackageManager().canRequestPackageInstalls();
@@ -72,6 +76,10 @@ public class UpdaterPlugin extends Plugin {
             call.reject("Izinkan Jatahin memasang aplikasi dulu.", "permission");
             return;
         }
+        if (!busy.compareAndSet(false, true)) {
+            call.reject("Update sedang diunduh.", "busy");
+            return;
+        }
         new Thread(() -> {
             try {
                 String expected = (sha != null ? sha : fetchChecksum(shaUrl)).trim().toLowerCase(Locale.ROOT);
@@ -83,6 +91,8 @@ public class UpdaterPlugin extends Plugin {
                 call.reject(e.getMessage(), "checksum");
             } catch (Exception e) {
                 call.reject("Gagal mengunduh update: " + e.getMessage(), "download");
+            } finally {
+                busy.set(false);
             }
         }).start();
     }

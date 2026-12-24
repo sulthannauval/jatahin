@@ -50,6 +50,8 @@ export function Picker({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  // Set when the highlight should be scrolled into view (see the effect below).
+  const scrollRef = useRef(false);
 
   const selected = useMemo(() => sections.flatMap((s) => s.options).find((o) => o.id === value), [sections, value]);
 
@@ -87,11 +89,16 @@ export function Picker({
       const seen = new Set<number>();
       const order = all.filter((o) => (seen.has(o.id) ? false : (seen.add(o.id), true)));
       setActive(Math.max(0, order.findIndex((o) => o.id === value)));
+      scrollRef.current = true;
     }
     setOpen((v) => !v);
   };
 
+  // Scroll the highlight into view on opening and on arrow keys only. Hovering also moves it, and a category shown
+  // twice (under "Sering digunakan" and its type) would otherwise yank the list to its first copy.
   useEffect(() => {
+    if (!scrollRef.current) return;
+    scrollRef.current = false;
     listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active, open]);
 
@@ -102,6 +109,7 @@ export function Picker({
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") scrollRef.current = true;
     if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(flat.length - 1, i + 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
     else if (e.key === "Enter") { e.preventDefault(); if (flat[active]) choose(flat[active].option.id); }

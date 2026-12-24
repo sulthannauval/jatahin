@@ -6,11 +6,13 @@ import android.content.Intent;
 import android.nfc.NfcAdapter;
 import android.nfc.Tag;
 import android.provider.Settings;
+import android.webkit.WebView;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.WebViewListener;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import io.github.muhakmal.kuereader.CardParser;
 import io.github.muhakmal.kuereader.KueReader;
@@ -32,6 +34,24 @@ public class EMoneyPlugin extends Plugin implements NfcAdapter.ReaderCallback {
 
     /** Whether the page wants cards read; reader mode is dropped while the app is in the background. */
     private volatile boolean wanted = false;
+
+    /**
+     * A full page load (a hard navigation, a reload, a shortcut opening /?catat=) drops the page that asked, and its
+     * listeners with it, so reader mode stops too. Otherwise the phone would keep reading cards for nobody.
+     */
+    private final WebViewListener pageListener = new WebViewListener() {
+        @Override
+        public void onPageStarted(WebView webView) {
+            if (!wanted) return;
+            wanted = false;
+            disable();
+        }
+    };
+
+    @Override
+    public void load() {
+        getBridge().addWebViewListener(pageListener);
+    }
 
     private NfcAdapter adapter() {
         return NfcAdapter.getDefaultAdapter(getContext());
@@ -89,6 +109,14 @@ public class EMoneyPlugin extends Plugin implements NfcAdapter.ReaderCallback {
     protected void handleOnPause() {
         disable();
         super.handleOnPause();
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        wanted = false;
+        disable();
+        getBridge().removeWebViewListener(pageListener);
+        super.handleOnDestroy();
     }
 
     private void enable() {

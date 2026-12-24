@@ -1,6 +1,8 @@
 package io.github.muhakmal.kuereader.parser
 
+import android.nfc.TagLostException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -68,5 +70,32 @@ class MandiriParserTest {
         assertEquals(59_203.0, r.balance, 0.0)
         assertEquals(emptyList<Any>(), r.transactionHistory)
         assertTrue(card.sent.containsAll(listOf("00B300003F", "00B2012400", "00B2014400", "00D1000000", "00B7000010")))
+    }
+
+    @Test
+    fun readsTheBalanceFromRecord1LittleEndian() {
+        val card = FakeCard(base + mapOf("00B2010400" to "051226 130731 0000 10270000 43E70000 01020304 9000"))
+        val r = MandiriParser().parseChannel(card, "", StringBuilder())!!
+        assertEquals(59_203.0, r.balance, 0.0)
+        assertFalse("00B5 is not needed", card.sent.contains("00B500000A"))
+    }
+
+    @Test
+    fun fallsBackTo00B5WhenRecord1IsNotABalance() {
+        val card = FakeCard(base + mapOf("00B2010400" to "051226 130731 0000 10270000 FFFFFF7F 01020304 9000"))
+        val r = MandiriParser().parseChannel(card, "", StringBuilder())!!
+        assertTrue(r.balanceKnown)
+        assertEquals(59_203.0, r.balance, 0.0)
+    }
+
+    @Test(expected = TagLostException::class)
+    fun aCardTakenAwayMidReadIsNotACompleteHistory() {
+        val answers = base + mapOf("00B2012400" to "051226 130731 0000 10270000 43E70000 01020304 9000")
+        val card = ApduChannel { cmd ->
+            val c = cmd.toHexString()
+            if (c == "00B2022400") throw TagLostException("Tag was lost.")
+            (answers[c] ?: "6A82").replace(" ", "").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        }
+        MandiriParser().parseChannel(card, "", StringBuilder())
     }
 }

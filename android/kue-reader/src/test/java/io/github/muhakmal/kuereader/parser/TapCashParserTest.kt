@@ -1,5 +1,6 @@
 package io.github.muhakmal.kuereader.parser
 
+import android.nfc.TagLostException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -111,5 +112,18 @@ class TapCashParserTest {
         val r = TapCashParser().parseChannel(card, "", StringBuilder())!!
         assertEquals(1, r.transactionHistory.size)
         assertEquals(2, card.sent.count { it.startsWith("9032030001") })
+    }
+
+    @Test(expected = TagLostException::class)
+    fun aCardTakenAwayMidHistoryIsReportedNotTruncated() {
+        val p = realPurse + "9000"
+        val card = ApduChannel { cmd ->
+            when (cmd.toHexString()) {
+                "9032030000" -> p.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                "90320300010000" -> throw TagLostException("Tag was lost.")
+                else -> byteArrayOf(0x6A, 0x82.toByte())
+            }
+        }
+        TapCashParser().parseChannel(card, "", StringBuilder())
     }
 }

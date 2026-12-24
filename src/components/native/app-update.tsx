@@ -45,8 +45,13 @@ export function AppUpdate() {
   const { u } = s;
 
   async function install() {
-    if (!(await Updater.canInstall()).allowed) return setS({ at: "permission", u });
+    // Into "download" first: it hides the buttons, so a second tap can't start another download meanwhile.
     setS({ at: "download", u, done: 0 });
+    try {
+      if (!(await Updater.canInstall()).allowed) return setS({ at: "permission", u });
+    } catch {
+      return setS({ at: "failed", u, message: "Gagal memeriksa izin pemasangan." });
+    }
     const sub = await Updater.addListener("progress", (p) => {
       const total = p.total > 0 ? p.total : u.size;
       setS({ at: "download", u, done: total > 0 ? p.received / total : 0 });

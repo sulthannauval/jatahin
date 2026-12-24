@@ -47,6 +47,7 @@ class JakCardParser : EmoneyParser {
                 )
             }
         } catch (e: Exception) {
+            e.rethrowIfLost()
             logBuilder.append("JakCard Error: ${e.message}\n")
         }
         return null
@@ -64,6 +65,7 @@ class JakCardParser : EmoneyParser {
                 return ByteBuffer.wrap(resp.sliceArray(0..3)).int.toDouble()
             }
         } catch (e: Exception) {
+            e.rethrowIfLost()
             log.append("JakCard Bal Err: ${e.message}\n")
         }
         return null
