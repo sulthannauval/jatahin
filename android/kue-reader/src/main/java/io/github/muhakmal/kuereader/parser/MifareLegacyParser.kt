@@ -31,6 +31,7 @@ class MifareLegacyParser : EmoneyParser {
                 balanceKnown = false
             )
         } catch (e: Exception) {
+            e.rethrowIfLost()
             CardData(
                 cardName = "Mifare Error",
                 balance = 0.0,

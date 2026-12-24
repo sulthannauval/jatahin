@@ -83,11 +83,13 @@ class BrizziParser : EmoneyParser {
                     }
                 }
             } catch (e: Exception) {
+                e.rethrowIfLost()
                 logBuilder.append("Brizzi Hist Err: ${e.message}\n")
             }
 
             return CardData("BRI BRIZZI", balance, transactionHistory = transactions, rawId = rawId, debugLog = logBuilder.toString())
         } catch (e: Exception) {
+            e.rethrowIfLost()
             logBuilder.append("Brizzi Err: ${e.message}")
         }
 

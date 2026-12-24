@@ -51,7 +51,8 @@ class FlazzParser : EmoneyParser {
                         
                         if (respDddd.size >= 4) {
                             var balance = 0.0
-                            val balanceKnown = respDddd.size >= 5
+                            // Changed for Jatahin: only a 90 00 answer with the 3 balance bytes is a balance.
+                            val balanceKnown = respDddd.isSuccess() && respDddd.payload().size >= 4
                             if (balanceKnown) {
                                 val balBytes = ByteArray(4)
                                 balBytes[0] = 0
@@ -117,6 +118,7 @@ class FlazzParser : EmoneyParser {
                                 }
                                 
                             } catch (e: Exception) {
+                                e.rethrowIfLost()
                                 logBuilder.append("Flazz Hist Err: ${e.message}\n")
                             }
                             
@@ -136,6 +138,7 @@ class FlazzParser : EmoneyParser {
             }
             
         } catch (e: Exception) {
+            e.rethrowIfLost()
             logBuilder.append("Flazz Err: ${e.message}\n")
         }
         

@@ -1,5 +1,6 @@
 package io.github.muhakmal.kuereader.parser
 
+import android.nfc.TagLostException
 import android.nfc.tech.IsoDep
 import android.util.Log
 import io.github.muhakmal.kuereader.CardParser
@@ -20,6 +21,14 @@ fun IsoDep.asChannel(): ApduChannel = ApduChannel { cmd ->
         CardParser.trace(cmd, null, e.message ?: e.javaClass.simpleName)
         throw e
     }
+}
+
+/**
+ * Changed for Jatahin: a card taken away mid-read must not look like an unknown card or a complete history.
+ * Parsers catch errors to try the next command; a lost tag is passed on so the app can say the card came off.
+ */
+fun Exception.rethrowIfLost() {
+    if (this is TagLostException) throw this
 }
 
 fun ByteArray.toHexString(): String {
@@ -50,6 +59,7 @@ fun selectApplet(channel: ApduChannel, aid: ByteArray): Boolean {
         Log.d("CardParser", "Select AID ${aid.toHexString()} -> ${resp.toHexString()}")
         resp.isSuccess()
     } catch (e: Exception) {
+        e.rethrowIfLost()
         Log.d("CardParser", "Select AID ${aid.toHexString()} Failed: ${e.message}")
         false
     }
