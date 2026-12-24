@@ -1,6 +1,6 @@
-import { sql } from "drizzle-orm";
 import type { DB } from "../db";
 import { billPayments, bills, budgets, categories, potAdjustments, pots, savingPlans, settings, transactions, transfers } from "../db/schema";
+import { hasFinanceData } from "../backup/db";
 import { splitLegacy, splitLegacyBudgets } from "../legacy";
 import type { ImportData, ImportTx } from "./parse";
 
@@ -12,8 +12,7 @@ export type ImportResult = { categories: number; pots: number; transactions: num
  */
 export async function applyImport(db: DB, data: ImportData, replace: boolean): Promise<ImportResult> {
   return db.transaction(async (tx) => {
-    const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(transactions);
-    if (n > 0 && !replace) throw new Error("Database sudah berisi data. Centang 'Hapus semua data lama' untuk menggantinya.");
+    if (!replace && (await hasFinanceData(tx))) throw new Error("Database sudah berisi data. Centang 'Hapus semua data lama' untuk menggantinya.");
 
     await tx.delete(billPayments);
     await tx.delete(bills);

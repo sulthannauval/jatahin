@@ -64,6 +64,13 @@
       "when": 1793679591844,
       "tag": "0008_tagihan_next_amount",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798095179487,
+      "tag": "0009_bill_payment_cleared_amount",
+      "breakpoints": true
     }
   ]
 }

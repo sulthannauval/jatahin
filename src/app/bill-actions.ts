@@ -9,7 +9,8 @@ import { isDateKey, isMonthKey, monthName } from "@/lib/dates";
 import { parseAmount } from "@/lib/money";
 import { periodFor } from "@/lib/bills";
 import { loadBills, paymentChoices, similarPayments } from "@/lib/bill-queries";
-import { linkPayment, unlinkPayment } from "@/lib/bill-writes";
+import { expenseTx, linkPayment, unlinkPayment } from "@/lib/bill-writes";
+import { isAmount, paydayInputSchema } from "@/lib/validate";
 import { writePayday } from "@/lib/payday-writes";
 import type { ActionResult } from "./actions";
 
@@ -42,6 +43,9 @@ export async function saveBill(_: ActionResult | null, fd: FormData): Promise<Ac
     const [p] = await db.select({ id: pots.id }).from(pots).where(eq(pots.id, potId));
     if (!p) return fail("Kantong tidak ditemukan.");
   }
+  // Checked before anything is saved, so a missing payment doesn't leave a tagihan half made.
+  const fromTx = fromTxId ? await expenseTx(db, fromTxId) : null;
+  if (fromTxId && !fromTx) return fail("Transaksi pembayarannya tidak ditemukan atau bukan pengeluaran.");
 
   const values = { name, categoryId, potId, schedule: schedule as "date" | "payday", dueDay, amount, note };
   let billId = id;
@@ -53,11 +57,10 @@ export async function saveBill(_: ActionResult | null, fd: FormData): Promise<Ac
     const [row] = await db.insert(bills).values({ ...values, sortOrder: max + 1 }).returning({ id: bills.id });
     billId = row.id;
   }
-  if (fromTxId && billId) {
-    const [tx] = await db.select({ date: transactions.date }).from(transactions).where(eq(transactions.id, fromTxId));
+  if (fromTxId && fromTx && billId) {
     const [cfg] = await db.select({ paydayDay: settings.paydayDay }).from(settings).where(eq(settings.id, 1));
-    const day = schedule === "date" ? dueDay : cfg?.paydayDay ?? Number(tx?.date.slice(8, 10));
-    if (tx && day) await linkPayment(db, billId, periodFor(tx.date, day), fromTxId);
+    const day = schedule === "date" ? dueDay : cfg?.paydayDay ?? Number(fromTx.date.slice(8, 10));
+    if (day) await linkPayment(db, billId, periodFor(fromTx.date, day), fromTxId);
   }
   refresh();
   return { ok: true, message: id ? "Tagihan diperbarui" : "Tagihan dibuat" };
@@ -91,6 +94,7 @@ export async function markBillPaid(billId: number, month: string, transactionId:
   const db = await getDb();
   const [b] = await db.select({ name: bills.name }).from(bills).where(eq(bills.id, billId));
   if (!b) return fail("Tagihan tidak ditemukan.");
+  if (!(await expenseTx(db, transactionId))) return fail("Transaksi tidak ditemukan atau bukan pengeluaran.");
   const [taken] = await db.select({ billId: billPayments.billId }).from(billPayments).where(eq(billPayments.transactionId, transactionId));
   if (taken) return fail("Transaksi ini sudah dipakai untuk tagihan lain.");
   if (!(await linkPayment(db, billId, month, transactionId))) return fail(`${b.name} ${monthName(month)} sudah lunas atau dilewati.`);
@@ -152,12 +156,14 @@ export type PaydayInput = {
 /** The payday sheet: the salary, every tagihan ticked and the move to savings, in one go. */
 export async function recordPayday(input: PaydayInput): Promise<ActionResult> {
   await requireSession();
+  const parsed = paydayInputSchema.safeParse(input);
+  if (!parsed.success) return fail(parsed.error.issues[0].message);
+  input = parsed.data;
   const { month, date } = input;
-  if (!isMonthKey(month) || !isDateKey(date)) return fail("Tanggal tidak valid.");
   const db = await getDb();
   const read = (raw: string, what: string) => {
     const n = parseAmount(raw);
-    if (!n) throw new Error(`Isi nominal ${what}.`);
+    if (!isAmount(n)) throw new Error(`Isi nominal ${what}.`);
     return n;
   };
   let salary: { categoryId: number; amount: number } | null = null;

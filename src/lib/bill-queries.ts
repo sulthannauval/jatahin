@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
-import type { DB } from "./db";
+import { and, asc, desc, eq, gte, isNull, lt, sql } from "drizzle-orm";
+import type { DB, Exec } from "./db";
 import { billPayments, bills, categories, pots, savingPlans, settings, transactions, transfers } from "./db/schema";
-import { addDays, addMonths, monthOf, monthStart } from "./dates";
+import { addDays, addMonths, monthOf, monthStart, today as todayFn } from "./dates";
 import { billDay, dueDate, dueLabel, matchesQuery, openPeriods, periodFor, rankForBill, reservedBills, type BillInfo, type MatchCandidate, type OpenPeriod } from "./bills";
 
 /** A settled month: paid by a transaction, or skipped (tx null). */
@@ -21,7 +21,7 @@ export type BillRow = BillInfo & {
 };
 
 /** Every tagihan with what was paid, and the payday settings. */
-export async function loadBills(db: DB) {
+export async function loadBills(db: Exec) {
   const [rows, pays, [cfg]] = await Promise.all([
     db
       .select({ b: bills, categoryName: categories.name, potName: pots.name })
@@ -46,7 +46,7 @@ export async function loadBills(db: DB) {
     const settled = byBill.get(b.id) ?? [];
     const paidAmount = settled.find((s) => s.tx)?.tx?.amount ?? null;
     return {
-      id: b.id, name: b.name, categoryId: b.categoryId, schedule: b.schedule, dueDay: b.dueDay, createdOn: b.createdAt.toISOString().slice(0, 10),
+      id: b.id, name: b.name, categoryId: b.categoryId, schedule: b.schedule, dueDay: b.dueDay, createdOn: todayFn(b.createdAt),
       categoryName, potId: b.potId, potName, amount: b.amount, note: b.note, settled,
       lastAmount: b.amount ?? paidAmount, paidAmount,
     };
@@ -153,12 +153,13 @@ async function paydayExtras(db: DB, month: string, due: string, paydayDay: numbe
   ]);
   // Already in this payday: the last salary belongs to it (an early or late salary counts toward the nearest payday).
   const recorded = lastSalary[0] && salaryCounts(lastSalary[0].date, paydayDay, month) ? lastSalary[0] : null;
-  // What already went into saving kantong this month counts towards the plan.
+  // What already went into saving kantong this month counts towards the plan, hidden kantong included.
   const saving = savingPots.length
     ? await db
         .select({ total: sql<string>`coalesce(sum(${transfers.amount}), 0)` })
         .from(transfers)
-        .where(and(isNull(transfers.fromPotId), inArray(transfers.toPotId, savingPots.map((p) => p.id)), gte(transfers.date, monthStart(month)), lt(transfers.date, monthStart(addMonths(month, 1)))))
+        .innerJoin(pots, eq(pots.id, transfers.toPotId))
+        .where(and(isNull(transfers.fromPotId), eq(pots.kind, "saving"), gte(transfers.date, monthStart(month)), lt(transfers.date, monthStart(addMonths(month, 1)))))
     : [{ total: "0" }];
   const planLeft = plan[0] ? Math.max(plan[0].amount - Number(saving[0].total), 0) : 0;
   return {
@@ -173,7 +174,7 @@ async function paydayExtras(db: DB, month: string, due: string, paydayDay: numbe
 }
 
 /** Open tagihan months a new transaction dated `date` could pay (from three days before each is due). */
-export async function matchCandidates(db: DB, date: string): Promise<MatchCandidate[]> {
+export async function matchCandidates(db: Exec, date: string): Promise<MatchCandidate[]> {
   const data = await loadBills(db);
   return data.bills.flatMap((b) =>
     openOf(b, data.paydayDay, date, 3).map((p: OpenPeriod) => ({ ...p, name: b.name, categoryId: b.categoryId, lastAmount: b.lastAmount })),
@@ -181,13 +182,13 @@ export async function matchCandidates(db: DB, date: string): Promise<MatchCandid
 }
 
 /** Past spending whose note starts with the words typed, newest first: "listrik" finds Listrik PLN. */
-export async function similarPayments(db: DB, query: string, limit = 4) {
+export async function similarPayments(db: DB, query: string, limit = 4, todayDate = todayFn()) {
   if (!query.trim()) return [];
   const rows = await db
     .select({ id: transactions.id, date: transactions.date, amount: transactions.amount, description: transactions.description, categoryId: transactions.categoryId, categoryName: categories.name, potId: transactions.potId })
     .from(transactions)
     .innerJoin(categories, eq(categories.id, transactions.categoryId))
-    .where(and(eq(categories.kind, "expense"), sql`${transactions.description} <> ''`, gte(transactions.date, sql`current_date - interval '180 days'`)))
+    .where(and(eq(categories.kind, "expense"), sql`${transactions.description} <> ''`, gte(transactions.date, addDays(todayDate, -180))))
     .orderBy(desc(transactions.date), desc(transactions.id))
     .limit(3000);
   return rows.filter((r) => matchesQuery(r.description, query)).slice(0, limit);

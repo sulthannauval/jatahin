@@ -5,6 +5,10 @@ import postgres from "postgres";
 import * as schema from "./schema";
 
 export type DB = PostgresJsDatabase<typeof schema>;
+/** The handle inside `db.transaction(...)`. */
+export type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
+/** Either: code that runs on its own or as part of a caller's transaction. */
+export type Exec = DB | Tx;
 
 const g = globalThis as unknown as { __mfDb?: Promise<DB> };
 

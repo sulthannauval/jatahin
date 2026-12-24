@@ -1,5 +1,5 @@
 import { asc, sql } from "drizzle-orm";
-import type { DB } from "../db";
+import type { DB, Exec } from "../db";
 import { billPayments, bills, budgets, categories, potAdjustments, pots, savingPlans, settings, transactions, transfers } from "../db/schema";
 import type { BackupData } from "./format";
 
@@ -34,16 +34,25 @@ export async function readBackup(db: DB): Promise<BackupData> {
   };
 }
 
+/**
+ * Whether any finance data is there: kantong, transactions, moves, adjustments, jatah, saving plans or tagihan.
+ * Categories and settings alone don't count (a fresh setup has them).
+ */
+export async function hasFinanceData(db: Exec): Promise<boolean> {
+  const tables = [transactions, transfers, pots, potAdjustments, budgets, savingPlans, bills, billPayments];
+  const found = await Promise.all(tables.map((t) => db.select({ one: sql<number>`1` }).from(t).limit(1)));
+  return found.some((rows) => rows.length > 0);
+}
+
 export type RestoreResult = { categories: number; pots: number; transactions: number; transfers: number; adjustments: number; budgets: number; bills: number };
 
 /**
  * Replaces all finance data with the backup, keeping its IDs. Runs in one database transaction, so a failure
- * leaves the old data untouched. With replace=false it refuses to touch a database that already has transactions.
+ * leaves the old data untouched. With replace=false it refuses to touch a database that already has finance data.
  */
 export async function restoreBackup(db: DB, d: BackupData, replace: boolean): Promise<RestoreResult> {
   return db.transaction(async (tx) => {
-    const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(transactions);
-    if (n > 0 && !replace) throw new Error("Database sudah berisi data. Centang 'Hapus semua data lama' untuk menggantinya.");
+    if (!replace && (await hasFinanceData(tx))) throw new Error("Database sudah berisi data. Centang 'Hapus semua data lama' untuk menggantinya.");
 
     // Tagihan point at categories and transactions, so they go first.
     await tx.delete(billPayments);

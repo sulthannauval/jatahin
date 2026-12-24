@@ -12,10 +12,11 @@ import { getDb } from "@/lib/db";
 import { bills, budgets, categories, potAdjustments, pots, savingPlans, settings, transactions, transfers } from "@/lib/db/schema";
 import { isDateKey, isMonthKey, monthName, monthStart, today } from "@/lib/dates";
 import { parseAmount, parseBalance, rp } from "@/lib/money";
-import { getKantong } from "@/lib/queries";
 import type { InSheet } from "@/lib/backup/format";
 import { EXPENSE_GROUPS, INCOME_GROUPS } from "@/lib/finance";
-import { settleNewExpense } from "@/lib/bill-writes";
+import { deleteTransactionRow, insertTransaction, updateTransaction } from "@/lib/bill-writes";
+import { reconcilePotRow, setPotArchivedRow } from "@/lib/pot-writes";
+import { isId } from "@/lib/validate";
 
 /** `undo`: a tagihan the saved transaction was matched to automatically, offered as "Bukan ini". */
 export type ActionResult = { ok: true; message?: string; undo?: { billId: number; month: string } } | { ok: false; error: string };
@@ -47,16 +48,16 @@ export async function saveTransaction(_: ActionResult | null, fd: FormData): Pro
 
   const values = { date, categoryId, potId, description, amount };
   if (id) {
-    const res = await db.update(transactions).set(values).where(eq(transactions.id, id)).returning({ id: transactions.id });
-    if (!res.length) return fail("Transaksi tidak ditemukan. Kemungkinan sudah dihapus.");
+    // Changed to income, it no longer pays a tagihan: that month opens again.
+    if (!(await updateTransaction(db, id, values, cat.kind))) return fail("Transaksi tidak ditemukan. Kemungkinan sudah dihapus.");
     refresh();
     return { ok: true, message: "Perubahan disimpan" };
   }
-  const [row] = await db.insert(transactions).values(values).returning({ id: transactions.id });
   // Spending can pay a tagihan: the one it was recorded for from a reminder, or one it clearly matches.
+  // Saved together with the transaction, in one database transaction.
   const billId = optInt(str(fd, "billId"));
   const billMonth = str(fd, "billMonth");
-  const paid = cat.kind === "expense" ? await settleNewExpense(db, { id: row.id, ...values }, billId && isMonthKey(billMonth) ? { billId, month: billMonth } : null) : null;
+  const { paid } = await insertTransaction(db, values, cat.kind, billId && isMonthKey(billMonth) ? { billId, month: billMonth } : null);
   refresh();
   if (!paid) return { ok: true, message: "Transaksi dicatat" };
   const label = `${paid.name} ${monthName(paid.month)}`;
@@ -111,7 +112,7 @@ export async function deleteTransaction(id: number): Promise<ActionResult> {
   await requireSession();
   if (!Number.isInteger(id)) return fail("ID tidak valid.");
   const db = await getDb();
-  await db.delete(transactions).where(eq(transactions.id, id));
+  await deleteTransactionRow(db, id);
   refresh();
   return { ok: true, message: "Transaksi dihapus" };
 }
@@ -120,8 +121,10 @@ export async function deleteTransaction(id: number): Promise<ActionResult> {
 
 export async function setBudget(month: string, categoryId: number, raw: string): Promise<ActionResult> {
   await requireSession();
-  if (!isMonthKey(month) || !Number.isInteger(categoryId)) return fail("Data tidak valid.");
+  if (!isMonthKey(month) || !isId(categoryId) || typeof raw !== "string") return fail("Data tidak valid.");
   const db = await getDb();
+  const [cat] = await db.select({ kind: categories.kind }).from(categories).where(eq(categories.id, categoryId));
+  if (!cat || cat.kind !== "expense") return fail("Jatah hanya untuk kategori pengeluaran.");
   const amount = raw.trim() === "" || /^0+$/.test(raw.replace(/\D/g, "")) ? 0 : parseAmount(raw);
   if (amount === null) return fail("Nominal tidak dapat dibaca.");
   if (amount === 0) {
@@ -207,8 +210,10 @@ export async function saveCategory(_: ActionResult | null, fd: FormData): Promis
 
 export async function setCategoryArchived(id: number, archived: boolean): Promise<ActionResult> {
   await requireSession();
+  if (!isId(id) || typeof archived !== "boolean") return fail("Data tidak valid.");
   const db = await getDb();
-  await db.update(categories).set({ archived }).where(eq(categories.id, id));
+  const res = await db.update(categories).set({ archived }).where(eq(categories.id, id)).returning({ id: categories.id });
+  if (!res.length) return fail("Kategori tidak ditemukan.");
   refresh();
   return { ok: true, message: archived ? "Kategori disembunyikan" : "Kategori diaktifkan kembali" };
 }
@@ -291,8 +296,10 @@ export async function savePot(_: ActionResult | null, fd: FormData): Promise<Act
 
 export async function setPotArchived(id: number, archived: boolean): Promise<ActionResult> {
   await requireSession();
-  const db = await getDb();
-  await db.update(pots).set({ archived }).where(eq(pots.id, id));
+  if (!isId(id) || typeof archived !== "boolean") return fail("Data tidak valid.");
+  // A kantong a tagihan is paid from stays visible.
+  const err = await setPotArchivedRow(await getDb(), id, archived);
+  if (err) return fail(err);
   refresh();
   return { ok: true, message: archived ? "Kantong disembunyikan" : "Kantong diaktifkan kembali" };
 }
@@ -300,6 +307,8 @@ export async function setPotArchived(id: number, archived: boolean): Promise<Act
 /**
  * Match a kantong against the bank: the difference between the bank's balance and the app's is saved as an adjustment
  * (a mismatch), never as income or spending. Bank interest is deliberately not tracked.
+ * The balance compared is today's (entries dated later are left out) and the adjustment is dated today; a second
+ * send of the same bank balance finds nothing left to adjust.
  */
 export async function reconcilePot(_: ActionResult | null, fd: FormData): Promise<ActionResult> {
   await requireSession();
@@ -307,15 +316,13 @@ export async function reconcilePot(_: ActionResult | null, fd: FormData): Promis
   const bank = parseBalance(str(fd, "bankBalance"));
   if (!potId) return fail("Kantong tidak valid.");
   if (bank === null) return fail("Saldo bank tidak dapat dibaca. Contoh: 6.781,72");
-  const db = await getDb();
-  const pot = (await getKantong(db)).pots.find((p) => p.id === potId);
-  if (!pot) return fail("Kantong tidak ditemukan.");
-  const diff = bank - pot.balance;
-  if (diff === 0) return { ok: true, message: `Saldo ${pot.name} sudah sesuai dengan bank` };
   const note = str(fd, "note").slice(0, 120) || "Selisih bank";
-  await db.insert(potAdjustments).values({ potId, date: today(), amount: diff, note });
+  const res = await reconcilePotRow(await getDb(), potId, bank, note, today());
+  if (!res) return fail("Kantong tidak ditemukan.");
+  const { name, diff } = res;
+  if (diff === 0) return { ok: true, message: `Saldo ${name} sudah sesuai dengan bank` };
   refresh();
-  return { ok: true, message: `${pot.name} disesuaikan ${diff > 0 ? "+" : "−"}${rp(Math.abs(diff))}` };
+  return { ok: true, message: `${name} disesuaikan ${diff > 0 ? "+" : "−"}${rp(Math.abs(diff))}` };
 }
 
 export async function deleteAdjustment(id: number): Promise<ActionResult> {
