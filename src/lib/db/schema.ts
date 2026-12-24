@@ -185,6 +185,8 @@ export const billPayments = pgTable(
       .references(() => bills.id, { onDelete: "cascade" }),
     month: date("month").notNull(),
     transactionId: integer("transaction_id").references(() => transactions.id, { onDelete: "cascade" }),
+    /** The tagihan's next amount this payment used up, put back if the payment is undone ("Bukan ini"). */
+    clearedAmount: money("cleared_amount"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.billId, t.month] }), uniqueIndex("bill_payments_transaction_idx").on(t.transactionId)],

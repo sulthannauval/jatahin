@@ -1,9 +1,9 @@
 import { and, asc, desc, eq, gte, ilike, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { DB } from "./db";
+import type { DB, Exec } from "./db";
 import { billPayments, budgets, categories, potAdjustments, pots, savingPlans, settings, transactions, transfers } from "./db/schema";
 import { comparePeriods, cumulative, type Range } from "./report";
-import { addMonths, daysInMonth, monthStart, today as todayFn } from "./dates";
+import { addDays, addMonths, daysInMonth, monthStart, today as todayFn } from "./dates";
 import { frequentEntries } from "./quick";
 import {
   budgetLines,
@@ -42,7 +42,7 @@ export async function categoryUsage(db: DB) {
   return new Map(rows.map((r) => [r.categoryId, r.n]));
 }
 
-export async function getPots(db: DB, includeArchived = false) {
+export async function getPots(db: Exec, includeArchived = false) {
   return db
     .select()
     .from(pots)
@@ -68,7 +68,7 @@ async function monthCatSums(db: DB): Promise<MonthCatSum[]> {
 }
 
 /** Every movement of money, per kantong: income and spending summed per day, and the moves between kantong. */
-async function loadMoney(db: DB) {
+async function loadMoney(db: Exec) {
   const [txRows, transferRows] = await Promise.all([
     db
       .select({ date: transactions.date, potId: transactions.potId, kind: categories.kind, amount: sql<string>`sum(${transactions.amount})` })
@@ -96,7 +96,7 @@ const toPotInfo = (p: typeof pots.$inferSelect): PotInfo => ({
   target: p.target, targetDate: p.targetDate, priority: p.priority,
 });
 
-export async function getAdjustments(db: DB) {
+export async function getAdjustments(db: Exec) {
   return db.select().from(potAdjustments).orderBy(desc(potAdjustments.date), desc(potAdjustments.id));
 }
 
@@ -133,6 +133,22 @@ export async function getKantong(db: DB, todayDate = todayFn(), loaded?: Money) 
 
 export type KantongData = Awaited<ReturnType<typeof getKantong>>;
 
+/**
+ * A kantong's balance at the end of `date`: entries dated later (recorded ahead) are left out, so it can be set
+ * against what the bank shows that day. Null when the kantong does not exist.
+ */
+export async function potBalanceAsOf(db: Exec, potId: number, date: string) {
+  const [pot] = await db.select().from(pots).where(eq(pots.id, potId));
+  if (!pot) return null;
+  const [money, adjustments] = await Promise.all([loadMoney(db), getAdjustments(db)]);
+  const [d] = potDetails(
+    [toPotInfo(pot)],
+    money.moves.filter((m) => m.date <= date),
+    adjustments.filter((a) => a.date <= date),
+  );
+  return { pot, balance: d.balance };
+}
+
 export async function getMonthBudgets(db: DB, month: string) {
   const rows = await db.select().from(budgets).where(eq(budgets.month, monthStart(month)));
   return new Map(rows.map((r) => [r.categoryId, r.amount]));
@@ -146,7 +162,7 @@ export async function getSavingPlan(db: DB, month: string): Promise<number | nul
 
 export async function getDashboard(db: DB, month: string, todayDate = todayFn()) {
   const money = await loadMoney(db);
-  const [cats, sums, cfg, budgetMap, kantong, first, savingPlan] = await Promise.all([
+  const [cats, sums, cfg, budgetMap, kantong, first, savingPlan, allPots] = await Promise.all([
     getCategories(db, true),
     monthCatSums(db),
     getSettings(db),
@@ -154,9 +170,11 @@ export async function getDashboard(db: DB, month: string, todayDate = todayFn())
     getKantong(db, todayDate, money),
     firstMonth(db),
     getSavingPlan(db, month),
+    getPots(db, true),
   ]);
   const infos = cats.map(toCatInfo);
-  const savingIds = new Set(kantong.pots.filter((p) => p.kind === "saving").map((p) => p.id));
+  // Hidden kantong too: hiding one must not change what past months saved or took out of savings.
+  const savingIds = new Set(allPots.filter((p) => p.kind === "saving").map((p) => p.id));
   const out = savingsOutByMonth(money.txs, money.transfers, savingIds);
   const summary = summarizeMonth(sums, infos, month, out.get(month) ?? 0);
   // Last month, for "vs bulan lalu" changes.
@@ -267,14 +285,16 @@ export async function getPotActivity(db: DB, potId: number, limit = 30): Promise
 }
 
 /** Everything the "add transaction" form needs: categories sorted by how often they're used, pots, past descriptions. */
-export async function getFormOptions(db: DB) {
+export async function getFormOptions(db: DB, todayDate = todayFn()) {
+  // Jakarta's date, not the database server's (UTC) current_date.
+  const since = addDays(todayDate, -90);
   const [cats, kantong, usage, descs, recent] = await Promise.all([
     getCategories(db),
-    getKantong(db),
+    getKantong(db, todayDate),
     db
       .select({ categoryId: transactions.categoryId, n: sql<number>`count(*)::int` })
       .from(transactions)
-      .where(gte(transactions.date, sql`current_date - interval '90 days'`))
+      .where(gte(transactions.date, since))
       .groupBy(transactions.categoryId),
     db
       .select({ categoryId: transactions.categoryId, description: transactions.description, n: sql<number>`count(*)::int` })
@@ -289,7 +309,7 @@ export async function getFormOptions(db: DB) {
         description: transactions.description, amount: transactions.amount, date: transactions.date,
       })
       .from(transactions)
-      .where(gte(transactions.date, sql`current_date - interval '90 days'`))
+      .where(gte(transactions.date, since))
       .orderBy(desc(transactions.date), desc(transactions.id))
       .limit(2000),
   ]);

@@ -28,8 +28,8 @@ const num = (v: Cell) => (typeof v === "number" && Number.isFinite(v) ? v : type
 const dateKey = (v: Cell): string | null => {
   if (v instanceof Date && !Number.isNaN(v.getTime())) return v.toISOString().slice(0, 10);
   if (typeof v === "number" && v > 20000 && v < 80000) {
-    // Excel serial date
-    return new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000).toISOString().slice(0, 10);
+    // Excel serial date: the whole part is the day, the fraction the time of day (dropped, so 18:00 stays that day).
+    return new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000).toISOString().slice(0, 10);
   }
   if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
   return null;
@@ -100,7 +100,8 @@ export function parseWorkbook(sheets: Sheet[]): ImportData {
       for (let i = gh + 1; i < sg.length; i++) {
         const name = str(sg[i]?.[B]);
         if (!name || name.toUpperCase().startsWith("TOTAL")) break;
-        goals.set(name, { target: num(sg[i]?.[C]), targetDate: dateKey(sg[i]?.[F]), note: str(sg[i]?.[G]), priority: prio++ });
+        const t = num(sg[i]?.[C]);
+        goals.set(name, { target: t === null ? null : Math.round(t) > 0 ? Math.round(t) : null, targetDate: dateKey(sg[i]?.[F]), note: str(sg[i]?.[G]), priority: prio++ });
       }
     }
     const oh = findRow(sg, B, "Keterangan");
@@ -196,7 +197,10 @@ export function parseWorkbook(sheets: Sheet[]): ImportData {
       if (potSet.has(description)) { pot = description; description = ""; }
       else warnings.push(`Baris ${rowNo}: transaksi tabungan tanpa pos yang valid ("${description}").`);
     }
-    transactions.push({ date, kind, category, pot, description, amount: Math.round(kind === "income" ? income : expense) });
+    const amount = Math.round(kind === "income" ? income : expense);
+    // Under half a rupiah rounds to 0, which can't be saved.
+    if (amount <= 0) throw new Error(`Baris ${rowNo} di Daily Log: nominal ${kind === "income" ? income : expense} dibulatkan menjadi Rp0. Perbaiki nominalnya lalu impor lagi.`);
+    transactions.push({ date, kind, category, pot, description, amount });
   }
 
   // Budgets must point at known expense categories

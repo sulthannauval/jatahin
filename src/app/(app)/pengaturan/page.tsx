@@ -7,6 +7,7 @@ import { failuresLastDay } from "@/lib/auth/account";
 import { pendingEmailChange } from "@/lib/auth/tokens";
 import { mailMode } from "@/lib/mail";
 import { getDb } from "@/lib/db";
+import { hasFinanceData } from "@/lib/backup/db";
 import { countTransactions, getSettings } from "@/lib/queries";
 import { dateTimeLabel, monthLabel } from "@/lib/dates";
 import { rp } from "@/lib/money";
@@ -18,8 +19,8 @@ export const metadata: Metadata = { title: "Pengaturan" };
 export default async function SettingsPage() {
   const acc = await requireSession();
   const db = await getDb();
-  const [cfg, txCount, failures, pendingEmail] = await Promise.all([
-    getSettings(db), countTransactions(db), failuresLastDay(db), pendingEmailChange(db),
+  const [cfg, txCount, hasData, failures, pendingEmail] = await Promise.all([
+    getSettings(db), countTransactions(db), hasFinanceData(db), failuresLastDay(db), pendingEmailChange(db),
   ]);
 
   return (
@@ -33,7 +34,7 @@ export default async function SettingsPage() {
         >
           <ExportBackup txCount={txCount} />
           <div className="my-4 border-t border-rule" />
-          <ImportForm hasData={txCount > 0} />
+          <ImportForm hasData={hasData} />
         </Section>
         <Section id="tampilan" title="Tampilan" description="Pilihan disimpan di perangkat ini.">
           <ThemeToggle className="max-w-xs" />
