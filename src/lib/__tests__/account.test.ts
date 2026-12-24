@@ -5,10 +5,10 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import * as schema from "../db/schema";
 import type { DB } from "../db";
 import {
-  bumpSessionVersion, clearFailures, createAccount, failuresLastDay, getAccount, isLockedOut, recordFailure, setEmail, setPasswordHash,
+  attemptSucceeded, beginAttempt, bumpSessionVersion, clearFailures, createAccount, failuresLastDay, getAccount, setEmail, setPasswordHash,
 } from "../auth/account";
 import { cancelTokens, consumeToken, issueToken, peekToken, pendingEmailChange, recentTokens } from "../auth/tokens";
-import { normalizeEmail, passwordProblem } from "../auth/policy";
+import { normalizeEmail, passwordProblem, safeNext } from "../auth/policy";
 import { SignJWT } from "jose";
 import { createSessionToken, readSessionToken, renewSessionToken, verifySessionToken } from "../auth/session";
 
@@ -42,14 +42,38 @@ describe("account", () => {
 
   it("locks an IP after 5 failures and unlocks on clear", async () => {
     const db = await freshDb();
-    for (let i = 0; i < 4; i++) await recordFailure(db, "1.1.1.1");
-    expect(await isLockedOut(db, "1.1.1.1")).toBe(false);
-    await recordFailure(db, "1.1.1.1");
-    expect(await isLockedOut(db, "1.1.1.1")).toBe(true);
-    expect(await isLockedOut(db, "2.2.2.2")).toBe(false);
-    expect(await failuresLastDay(db)).toBe(5);
+    for (let i = 0; i < 5; i++) expect((await beginAttempt(db, "1.1.1.1")).locked).toBe(false);
+    expect((await beginAttempt(db, "1.1.1.1")).locked).toBe(true);
+    expect((await beginAttempt(db, "2.2.2.2")).locked).toBe(false);
+    // Refused attempts aren't stored; the allowed one from 2.2.2.2 is a failure until it succeeds.
+    expect(await failuresLastDay(db)).toBe(6);
     await clearFailures(db, "1.1.1.1");
-    expect(await isLockedOut(db, "1.1.1.1")).toBe(false);
+    expect((await beginAttempt(db, "1.1.1.1")).locked).toBe(false);
+  });
+
+  it("does not count a right password as a failure", async () => {
+    const db = await freshDb();
+    for (let i = 0; i < 10; i++) await attemptSucceeded(db, await beginAttempt(db, "1.1.1.1"));
+    expect(await failuresLastDay(db)).toBe(0);
+    expect((await beginAttempt(db, "1.1.1.1")).locked).toBe(false);
+  });
+
+  it("lets parallel guesses through no more than the limit", async () => {
+    const db = await freshDb();
+    const results = await Promise.all(Array.from({ length: 20 }, () => beginAttempt(db, "1.1.1.1")));
+    expect(results.filter((r) => !r.locked).length).toBeLessThanOrEqual(5);
+  });
+
+  it("throttles a spray from many IPs without locking out a fresh IP or a signed-in check", async () => {
+    const db = await freshDb();
+    for (let i = 0; i < 31; i++) await beginAttempt(db, `10.0.0.${i}`);
+    // A fresh IP still gets its first try...
+    const owner = await beginAttempt(db, "9.9.9.9");
+    expect(owner.locked).toBe(false);
+    // ...but an IP that already failed is held back while the global cap is exceeded.
+    expect((await beginAttempt(db, "9.9.9.9")).locked).toBe(true);
+    // A password check from a signed-in session only answers to its own IP's limit.
+    expect((await beginAttempt(db, "9.9.9.9", { global: false })).locked).toBe(false);
   });
 });
 
@@ -76,6 +100,18 @@ describe("email links", () => {
     await cancelTokens(db, "email_change");
     expect(await pendingEmailChange(db)).toBeNull();
   });
+
+  it("are cancelled when the password changes or every session is ended", async () => {
+    const db = await freshDb();
+    await createAccount(db, "me@example.com", "scrypt:old");
+    for (const change of [() => setPasswordHash(db, "scrypt:new"), () => bumpSessionVersion(db)]) {
+      const reset = await issueToken(db, "reset", "me@example.com", 30);
+      await issueToken(db, "email_change", "new@example.com", 60);
+      await change();
+      expect(await pendingEmailChange(db)).toBeNull();
+      expect(await consumeToken(db, "reset", reset)).toBeNull();
+    }
+  });
 });
 
 describe("password and email rules", () => {
@@ -85,6 +121,26 @@ describe("password and email rules", () => {
     expect(passwordProblem("long-enough-pass", "long-enough-pass")).toBeNull();
     expect(normalizeEmail(" Me@Example.COM ")).toBe("me@example.com");
     expect(normalizeEmail("nope")).toBeNull();
+  });
+});
+
+describe("where to go after signing in", () => {
+  it("keeps same-site paths", () => {
+    expect(safeNext("/transaksi?bulan=2026-12#top")).toBe("/transaksi?bulan=2026-12#top");
+    expect(safeNext("/")).toBe("/");
+  });
+
+  it("refuses anything that could reach another site", () => {
+    for (const bad of [
+      "https://evil.com", "//evil.com", "/\\evil.com", "/\tevil.com", "/\t/evil.com", "/\n/evil.com", "/.//evil.com",
+      "/a/..//evil.com", "/%09/evil.com/..", "javascript:alert(1)", "", undefined, 42,
+    ]) {
+      const out = safeNext(bad);
+      expect(out.startsWith("/") && !out.startsWith("//"), String(bad)).toBe(true);
+      expect(new URL(out, "https://jatahin.test").origin, String(bad)).toBe("https://jatahin.test");
+    }
+    expect(safeNext("/\t/evil.com")).toBe("/");
+    expect(safeNext("/.//evil.com")).toBe("/");
   });
 });
 

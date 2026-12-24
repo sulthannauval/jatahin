@@ -1,6 +1,11 @@
 import type { NextConfig } from "next";
 
+// No script-src/style-src: those need per-request nonces, which Partial Prerendering (cacheComponents) can't carry,
+// and a nonce-less 'self' would block Next's inline scripts and the theme script in app/layout.tsx.
+const contentSecurityPolicy = ["frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'"].join("; ");
+
 const securityHeaders = [
+  { key: "Content-Security-Policy", value: contentSecurityPolicy },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "same-origin" },

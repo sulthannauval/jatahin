@@ -13,3 +13,20 @@ export function normalizeEmail(v: unknown): string | null {
   const s = String(v ?? "").trim().toLowerCase();
   return s.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : null;
 }
+
+/**
+ * A same-site path to go to after signing in, or "/". Parsed the way a browser would, so tricks like "/\t/evil.com"
+ * (tabs are stripped) or "/.//evil.com" (dot segments collapse to "//evil.com") can't point at another site.
+ */
+export function safeNext(v: unknown): string {
+  const s = typeof v === "string" ? v : "";
+  if (!s.startsWith("/") || s.length > 2000 || /[\u0000-\u001f\u007f\\]/.test(s)) return "/";
+  let url: URL;
+  try {
+    url = new URL(s, "http://n");
+  } catch {
+    return "/";
+  }
+  const path = url.pathname + url.search + url.hash;
+  return url.origin === "http://n" && path.startsWith("/") && !path.startsWith("//") ? path : "/";
+}

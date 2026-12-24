@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, clearedSessionCookie, readSessionToken, renewSessionToken, sessionCookieOptions } from "@/lib/auth/session";
+import { SESSION_COOKIE, readSessionToken, renewSessionToken, sessionCookieOptions } from "@/lib/auth/session";
 
 // Pages reachable without a session: recovery and email links must work signed out.
 // The cron route checks its own secret instead.
@@ -11,13 +11,10 @@ export async function proxy(request: NextRequest) {
   const ok = session !== null;
   const { pathname, search } = request.nextUrl;
   if (pathname === "/login" || pathname === "/daftar") {
-    // Sent here by /auth/expired: the token is still signed but no longer matches the account. Drop it here as
-    // well instead of bouncing back to the app, which would send it here again in a loop.
-    if (request.nextUrl.searchParams.has("expired")) {
-      const res = NextResponse.next();
-      if (request.cookies.has(SESSION_COOKIE)) res.cookies.set(SESSION_COOKIE, "", clearedSessionCookie);
-      return res;
-    }
+    // Sent here by /auth/expired, which has already dropped the stale cookie. Show the form instead of bouncing
+    // back to the app, which would loop if the cookie were still there. Nothing is cleared here: the proxy can't
+    // tell a stale token from a current one, and a link to /login?expired=1 must not sign the owner out.
+    if (request.nextUrl.searchParams.has("expired")) return NextResponse.next();
     return ok ? NextResponse.redirect(new URL("/", request.url)) : NextResponse.next();
   }
   if (PUBLIC.has(pathname)) return NextResponse.next();
