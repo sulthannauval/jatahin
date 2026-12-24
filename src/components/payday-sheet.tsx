@@ -38,6 +38,8 @@ function PaydayForm({ data, onDone, salaryAmount }: { data: Payday; onDone: () =
   const [savingOn, setSavingOn] = useState(!!data.saving);
   const [savingPot, setSavingPot] = useState(data.saving?.pots[0]?.id ?? 0);
   const [saving, setSaving] = useState(fmt(data.saving?.amount ?? null));
+  // As it was on opening: a refresh behind the open sheet must not make a repeated save look like a new one.
+  const [after] = useState(data.saving?.after ?? 0);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
@@ -62,7 +64,7 @@ function PaydayForm({ data, onDone, salaryAmount }: { data: Payday; onDone: () =
         salary: null,
         bills: chosen.map((b) => ({ billId: b.id, amount: lines.get(b.id)!.amount })),
         skip: skipped.map((b) => b.id),
-        saving: savingOn && data.saving ? { potId: savingPot, amount: saving } : null,
+        saving: savingOn && data.saving ? { potId: savingPot, amount: saving, after } : null,
       });
       if (r.ok) { toast(r.message ?? "Tersimpan"); onDone(); } else setError(r.error);
     });

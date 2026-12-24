@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { DB } from "./db";
 import { billPayments, bills, settings, transactions, transfers } from "./db/schema";
 import { addMonths, monthName, monthOf, monthStart } from "./dates";
@@ -12,7 +12,8 @@ export type PaydayWrite = {
   paid: { bill: { id: number; name: string; categoryId: number; potId: number | null }; amount: number }[];
   /** Tagihan not paid this month: the month is settled with no transaction, like "Lewati" on the Tagihan page. */
   skipped: number[];
-  saving: { potId: number; amount: number } | null;
+  /** `after`: the newest move between kantong when the sheet was opened, to tell a repeat from a second move. */
+  saving: { potId: number; amount: number; after: number } | null;
 };
 
 /** Advisory lock namespace for the payday sheet (any fixed number; only this code takes it). */
@@ -24,8 +25,8 @@ const PAYDAY_LOCK = 4202;
  * - the salary is left out when this payday already has one in that category (the same rule the sheet uses to show
  *   "sudah dicatat": the nearest payday to its date is this one);
  * - a tagihan settled meanwhile is left as it is;
- * - the move to savings is left out when one with this sheet's note ("Gajian <bulan>") already went from Kantong Utama
- *   into that kantong around this month.
+ * - the move to savings is left out when this payday's sheet already saved one since it was opened. A sheet opened
+ *   later (the rest of the plan, moved another day) has seen that one, so its own move is saved.
  */
 export async function writePayday(db: DB, w: PaydayWrite): Promise<number> {
   const month = monthStart(w.month);
@@ -71,7 +72,7 @@ export async function writePayday(db: DB, w: PaydayWrite): Promise<number> {
       const [moved] = await tx
         .select({ id: transfers.id })
         .from(transfers)
-        .where(and(isNull(transfers.fromPotId), eq(transfers.toPotId, w.saving.potId), eq(transfers.note, note), gte(transfers.date, from), lt(transfers.date, to)))
+        .where(and(isNull(transfers.fromPotId), eq(transfers.note, note), gt(transfers.id, w.saving.after)))
         .limit(1);
       if (!moved) {
         await tx.insert(transfers).values({ date: w.date, fromPotId: null, toPotId: w.saving.potId, amount: w.saving.amount, note });

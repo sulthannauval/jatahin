@@ -4,8 +4,8 @@ import { eq, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { requireSession } from "@/lib/auth/dal";
 import { getDb } from "@/lib/db";
-import { billPayments, bills, categories, pots, settings, transactions } from "@/lib/db/schema";
-import { isDateKey, isMonthKey, monthName } from "@/lib/dates";
+import { billPayments, bills, categories, pots, settings } from "@/lib/db/schema";
+import { isMonthKey, monthName } from "@/lib/dates";
 import { parseAmount } from "@/lib/money";
 import { periodFor } from "@/lib/bills";
 import { loadBills, paymentChoices, similarPayments } from "@/lib/bill-queries";
@@ -150,7 +150,7 @@ export type PaydayInput = {
   bills: { billId: number; amount: string }[];
   /** Tagihan skipped this month, with no transaction. */
   skip?: number[];
-  saving: { potId: number; amount: string } | null;
+  saving: { potId: number; amount: string; after: number } | null;
 };
 
 /** The payday sheet: the salary, every tagihan ticked and the move to savings, in one go. */
@@ -168,12 +168,12 @@ export async function recordPayday(input: PaydayInput): Promise<ActionResult> {
   };
   let salary: { categoryId: number; amount: number } | null = null;
   let lines: { billId: number; amount: number }[] = [];
-  let saving: { potId: number; amount: number } | null = null;
+  let saving: { potId: number; amount: number; after: number } | null = null;
   const all = (await loadBills(db)).bills;
   try {
     if (input.salary) salary = { categoryId: input.salary.categoryId, amount: read(input.salary.amount, "gaji") };
     lines = input.bills.map((l) => ({ billId: l.billId, amount: read(l.amount, all.find((b) => b.id === l.billId)?.name ?? "tagihan") }));
-    if (input.saving) saving = { potId: input.saving.potId, amount: read(input.saving.amount, "tabungan") };
+    if (input.saving) saving = { potId: input.saving.potId, amount: read(input.saving.amount, "tabungan"), after: input.saving.after };
   } catch (e) {
     return fail((e as Error).message);
   }
@@ -199,5 +199,7 @@ export async function recordPayday(input: PaydayInput): Promise<ActionResult> {
     saving,
   });
   refresh();
-  return { ok: true, message: `Gajian ${monthName(month)}: ${count} catatan disimpan` };
+  const sent = (salary ? 1 : 0) + lines.length + skip.length + (saving ? 1 : 0);
+  const what = count === 0 ? "sudah tercatat sebelumnya" : `${count} catatan disimpan${count < sent ? ", sisanya sudah tercatat" : ""}`;
+  return { ok: true, message: `Gajian ${monthName(month)}: ${what}` };
 }

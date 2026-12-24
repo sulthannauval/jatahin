@@ -143,13 +143,14 @@ export async function getPaydayPlan(db: DB, today: string): Promise<NonNullable<
 
 /** The salary (if not recorded yet this payday) and the month's saving plan, for the payday sheet. */
 async function paydayExtras(db: DB, month: string, due: string, paydayDay: number, salaryCategoryId: number | null) {
-  const [incomeCats, lastSalary, plan, savingPots] = await Promise.all([
+  const [incomeCats, lastSalary, plan, savingPots, [lastMove]] = await Promise.all([
     db.select({ id: categories.id, name: categories.name }).from(categories).where(and(eq(categories.kind, "income"), eq(categories.archived, false))).orderBy(asc(categories.sortOrder)),
     salaryCategoryId
       ? db.select({ date: transactions.date, amount: transactions.amount }).from(transactions).where(eq(transactions.categoryId, salaryCategoryId)).orderBy(desc(transactions.date)).limit(1)
       : Promise.resolve([]),
     db.select({ amount: savingPlans.amount }).from(savingPlans).where(eq(savingPlans.month, monthStart(month))),
     db.select({ id: pots.id, name: pots.name }).from(pots).where(and(eq(pots.kind, "saving"), eq(pots.archived, false))).orderBy(sql`${pots.priority} asc nulls last`, asc(pots.sortOrder)),
+    db.select({ id: sql<number>`coalesce(max(${transfers.id}), 0)::int` }).from(transfers),
   ]);
   // Already in this payday: the last salary belongs to it (an early or late salary counts toward the nearest payday).
   const recorded = lastSalary[0] && salaryCounts(lastSalary[0].date, paydayDay, month) ? lastSalary[0] : null;
@@ -169,7 +170,7 @@ async function paydayExtras(db: DB, month: string, due: string, paydayDay: numbe
       amount: lastSalary[0]?.amount ?? null,
       recordedOn: recorded?.date ?? null,
     },
-    saving: planLeft > 0 && savingPots.length ? { amount: planLeft, pots: savingPots } : null,
+    saving: planLeft > 0 && savingPots.length ? { amount: planLeft, pots: savingPots, after: lastMove.id } : null,
   };
 }
 

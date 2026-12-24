@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import { requireSession } from "@/lib/auth/dal";
 import { getDb } from "@/lib/db";
-import { getKantong, getPotActivity } from "@/lib/queries";
+import { getKantong, getPotActivity, potBalanceAsOf } from "@/lib/queries";
 import { neededPerMonth } from "@/lib/finance";
 import { monthLabel, shortDate, today } from "@/lib/dates";
 import { pct, rp } from "@/lib/money";
@@ -26,7 +26,8 @@ export default async function KantongDetailPage({ params }: PageProps<"/kantong/
   if (!/^\d+$/.test(raw)) notFound();
   const id = Number(raw);
   const db = await getDb();
-  const [s, activity] = await Promise.all([getKantong(db), getPotActivity(db, id)]);
+  // Matching with the bank compares today's balance: entries dated later are not in the bank yet.
+  const [s, activity, asOfToday] = await Promise.all([getKantong(db), getPotActivity(db, id), potBalanceAsOf(db, id, today())]);
   const pot = s.pots.find((p) => p.id === id);
   if (!pot) notFound();
   const goalIndex = s.goals.findIndex((g) => g.id === id);
@@ -67,7 +68,7 @@ export default async function KantongDetailPage({ params }: PageProps<"/kantong/
             <p className="num mt-2 text-[13px] text-muted">{goal.status === "done" ? "Target tercapai" : `${pct(goal.progress)} terkumpul, kurang ${rp(goal.remaining)}`}</p>
           </>
         )}
-        <div className="mt-5"><KantongActions potId={id} name={pot.name} balance={pot.balance} spending={spending} /></div>
+        <div className="mt-5"><KantongActions potId={id} name={pot.name} balance={asOfToday?.balance ?? pot.balance} spending={spending} /></div>
       </Card>
 
       {goal && goal.status !== "done" && (

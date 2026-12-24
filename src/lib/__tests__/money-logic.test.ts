@@ -44,12 +44,18 @@ describe("payday sheet sent twice", () => {
       month: "2026-12", date: "2026-12-10",
       salary: { categoryId: 1, amount: 5_000_000 },
       paid: [{ bill, amount: 510_000 }], skipped: [],
-      saving: { potId: 1, amount: 1_000_000 },
+      saving: { potId: 1, amount: 1_000_000, after: 0 },
     };
     expect(await writePayday(db, w)).toBe(3);
     expect(await writePayday(db, w)).toBe(0);
     expect(await db.select().from(transactions)).toHaveLength(2);
     expect(await db.select().from(transfers)).toHaveLength(1);
+    // Opened again later, the sheet has seen that move: the same amount once more is a second move, not a repeat.
+    const [first] = await db.select().from(transfers);
+    const second = { ...w, salary: null, paid: [], saving: { ...w.saving, after: first.id } };
+    expect(await writePayday(db, second)).toBe(1);
+    expect(await writePayday(db, second)).toBe(0);
+    expect(await db.select().from(transfers)).toHaveLength(2);
     // Next month's sheet still saves.
     const [b2] = await db.select().from(bills);
     expect(await writePayday(db, { ...w, month: "2027-01", date: "2027-01-10", paid: [{ bill: b2, amount: 1 }] })).toBe(3);
@@ -174,13 +180,14 @@ describe("payday sheet input", () => {
   const ok = { month: "2026-12", date: "2026-12-10", salary: null, bills: [{ billId: 1, amount: "10.000" }], saving: null };
   it("accepts a well formed sheet, with the date in a month next to it", () => {
     expect(paydayInputSchema.safeParse(ok).success).toBe(true);
+    expect(paydayInputSchema.safeParse({ ...ok, saving: { potId: 1, amount: "1", after: 0 } }).success).toBe(true);
     expect(paydayInputSchema.safeParse({ ...ok, date: "2026-11-29" }).success).toBe(true);
   });
   it("refuses bad months, far dates and bad ids", () => {
     expect(paydayInputSchema.safeParse({ ...ok, month: "2026-13" }).success).toBe(false);
     expect(paydayInputSchema.safeParse({ ...ok, date: "2027-03-01" }).success).toBe(false);
     expect(paydayInputSchema.safeParse({ ...ok, bills: [{ billId: -1, amount: "1" }] }).success).toBe(false);
-    expect(paydayInputSchema.safeParse({ ...ok, saving: { potId: 1.5, amount: "1" } }).success).toBe(false);
+    expect(paydayInputSchema.safeParse({ ...ok, saving: { potId: 1.5, amount: "1", after: 0 } }).success).toBe(false);
     expect(paydayInputSchema.safeParse({ ...ok, bills: "x" }).success).toBe(false);
   });
 });

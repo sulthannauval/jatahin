@@ -16,7 +16,7 @@ export const paydayInputSchema = z
     salary: z.object({ categoryId: id, amount: amountText }).nullable(),
     bills: z.array(z.object({ billId: id, amount: amountText })).max(200),
     skip: z.array(id).max(200).optional(),
-    saving: z.object({ potId: id, amount: amountText }).nullable(),
+    saving: z.object({ potId: id, amount: amountText, after: z.number().int().nonnegative() }).nullable(),
   })
   // The salary can come a little early or late, so the date may fall in the month before or after.
   .refine((v) => [addMonths(v.month, -1), v.month, addMonths(v.month, 1)].includes(monthOf(v.date)), { message: "Tanggal terlalu jauh dari bulan gajian.", path: ["date"] });
