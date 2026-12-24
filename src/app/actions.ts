@@ -385,6 +385,8 @@ export async function importSpreadsheet(_: ActionResult | null, fd: FormData): P
 
 // ── Session ───────────────────────────────────────────────────
 
+// Signs this browser out only. Sessions share one account-wide version, so revoking this token server-side would
+// end every device too; that is what "Keluar dari semua perangkat" (signOutEverywhere) is for.
 export async function logout() {
   (await cookies()).set(SESSION_COOKIE, "", clearedSessionCookie);
   redirect("/login");

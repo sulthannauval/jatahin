@@ -6,9 +6,9 @@ import { timingSafeEqual } from "node:crypto";
 import { redirect } from "next/navigation";
 import { getDb } from "@/lib/db";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
-import { LOCK_MINUTES, clearFailures, createAccount, getAccount, isLockedOut, recordFailure, recordLogin, setEmail, setPasswordHash } from "@/lib/auth/account";
+import { LOCK_MINUTES, beginAttempt, clearFailures, createAccount, getAccount, recordLogin, setEmail, setPasswordHash } from "@/lib/auth/account";
 import { consumeToken, issueToken, recentTokens } from "@/lib/auth/tokens";
-import { normalizeEmail, passwordProblem } from "@/lib/auth/policy";
+import { normalizeEmail, passwordProblem, safeNext } from "@/lib/auth/policy";
 import { clientIp, loadAccount, startSession } from "@/lib/auth/dal";
 import { appUrl, mailMode, sendMail, trySendMail } from "@/lib/mail";
 import { dateTimeLabel } from "@/lib/dates";
@@ -25,11 +25,6 @@ function safeEqual(a: string, b: string) {
   return ba.length === bb.length && timingSafeEqual(ba, bb);
 }
 
-function safeNext(v: unknown): string {
-  const s = typeof v === "string" ? v : "";
-  return s.startsWith("/") && !s.startsWith("//") && !s.startsWith("/\\") ? s : "/";
-}
-
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "");
 
 // ── Sign in ───────────────────────────────────────────────────
@@ -43,14 +38,12 @@ export async function login(_: AuthState, fd: FormData): Promise<AuthState> {
 
   const ip = await clientIp();
   const db = await getDb();
-  if (await isLockedOut(db, ip)) return { error: `Terlalu banyak percobaan gagal. Coba lagi ${LOCK_MINUTES} menit lagi.`, email };
+  // Recorded before the check (it stays as a failure unless the password is right), so parallel guesses can't race the limit.
+  if ((await beginAttempt(db, ip)).locked) return { error: `Terlalu banyak percobaan gagal. Coba lagi ${LOCK_MINUTES} menit lagi.`, email };
 
   // Always run the hash check so timing doesn't reveal whether the email was right.
   const passOk = await verifyPassword(password, acc.passwordHash);
-  if (!(safeEqual(email, acc.email) && passOk)) {
-    await recordFailure(db, ip);
-    return { error: "Email atau password salah.", email };
-  }
+  if (!(safeEqual(email, acc.email) && passOk)) return { error: "Email atau password salah.", email };
 
   await Promise.all([clearFailures(db, ip), recordLogin(db, ip)]);
   await startSession(acc.sessionVersion);
