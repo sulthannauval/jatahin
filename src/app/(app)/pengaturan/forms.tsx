@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useRef, useState, useTransition, type ReactNode } from "react";
 import { Download, Loader2, LogOut, MonitorSmartphone, Upload } from "lucide-react";
 import { importSpreadsheet, logout, saveSettings } from "@/app/actions";
 import { cancelEmailChange, changeEmail, changePassword, signOutEverywhere } from "@/app/account-actions";
@@ -13,9 +13,9 @@ import { cn } from "@/lib/cn";
 // ── General settings ──────────────────────────────────────────
 
 export function SettingsForm({ carryStartMonth, carryStartBalance }: { carryStartMonth: string | null; carryStartBalance: number }) {
-  const [state, action, pending] = useFormAction(saveSettings);
+  const [state, submit, pending] = useFormAction(saveSettings);
   return (
-    <form action={action} className="space-y-4">
+    <form onSubmit={submit} className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <Label htmlFor="st-cm">Mulai hitung dari bulan</Label>
@@ -52,11 +52,13 @@ export function ExportBackup({ txCount }: { txCount: number }) {
 }
 
 export function ImportForm({ hasData }: { hasData: boolean }) {
-  const [state, action, pending] = useFormAction(importSpreadsheet);
+  const form = useRef<HTMLFormElement>(null);
   const [name, setName] = useState("");
   const [replace, setReplace] = useState(false);
+  // Clear the picked file once it is in; on an error everything stays as chosen.
+  const [state, submit, pending] = useFormAction(importSpreadsheet, () => { form.current?.reset(); setName(""); setReplace(false); });
   return (
-    <form action={action} className="space-y-3">
+    <form ref={form} onSubmit={submit} className="space-y-3">
       <label className="flex cursor-pointer items-center gap-3 rounded-full border border-dashed border-control px-4 py-4 transition-colors hover:border-ink-2 hover:bg-raised/50">
         <Upload className="size-5 text-muted" strokeWidth={1.5} />
         <span className="min-w-0 flex-1">
@@ -110,8 +112,6 @@ export function AccountManager({ info }: { info: AccountInfo }) {
   const [open, setOpen] = useState<"email" | "password" | "everywhere" | null>(null);
   const close = () => setOpen(null);
   const { toast } = useTx();
-  const [emailState, emailAction, emailPending] = useFormAction(changeEmail, close);
-  const [pwState, pwAction, pwPending] = useFormAction(changePassword, close);
   const [outPending, startOut] = useTransition();
   const [, startCancel] = useTransition();
   const mail = MAIL_STATUS[info.mail];
@@ -150,25 +150,12 @@ export function AccountManager({ info }: { info: AccountInfo }) {
       </div>
 
       <Dialog open={open === "email"} onClose={close} title="Ubah email login">
-        <form action={emailAction} className="space-y-4">
-          <div><Label htmlFor="acc-email">Email baru</Label><Input id="acc-email" name="email" type="email" autoComplete="email" required autoFocus maxLength={200} /></div>
-          <div><Label htmlFor="acc-email-pw">Password saat ini</Label><Input id="acc-email-pw" name="password" type="password" autoComplete="current-password" required /></div>
-          <p className="text-xs leading-5 text-muted">Tautan konfirmasi dikirim ke email baru, berlaku 60 menit. Email login berubah setelah tautan dibuka.</p>
-          <ErrorText state={emailState} />
-          <Button type="submit" className="w-full" disabled={emailPending}>{emailPending && <Loader2 className="size-4 animate-spin" />} Kirim tautan konfirmasi</Button>
-        </form>
+        {/* The dialog mounts its content only while open, so each opening starts without the last error */}
+        <EmailForm onDone={close} />
       </Dialog>
 
       <Dialog open={open === "password"} onClose={close} title="Ubah password">
-        <form action={pwAction} className="space-y-4">
-          <input type="text" name="username" autoComplete="username" value={info.email} readOnly hidden />
-          <div><Label htmlFor="acc-cur">Password saat ini</Label><Input id="acc-cur" name="current" type="password" autoComplete="current-password" required autoFocus /></div>
-          <div><Label htmlFor="acc-new">Password baru</Label><Input id="acc-new" name="next" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} maxLength={200} /></div>
-          <div><Label htmlFor="acc-rep">Ulangi password baru</Label><Input id="acc-rep" name="repeat" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} maxLength={200} /></div>
-          <p className="text-xs leading-5 text-muted">Minimal {MIN_PASSWORD} karakter. Setelah disimpan, semua perangkat lain dikeluarkan dan pemberitahuan dikirim ke email login.</p>
-          <ErrorText state={pwState} />
-          <Button type="submit" className="w-full" disabled={pwPending}>{pwPending && <Loader2 className="size-4 animate-spin" />} Simpan password</Button>
-        </form>
+        <PasswordForm email={info.email} onDone={close} />
       </Dialog>
 
       <Dialog open={open === "everywhere"} onClose={close} title="Keluar dari semua perangkat?">
@@ -181,6 +168,34 @@ export function AccountManager({ info }: { info: AccountInfo }) {
         </div>
       </Dialog>
     </>
+  );
+}
+
+function EmailForm({ onDone }: { onDone: () => void }) {
+  const [state, submit, pending] = useFormAction(changeEmail, onDone);
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <div><Label htmlFor="acc-email">Email baru</Label><Input id="acc-email" name="email" type="email" autoComplete="email" required autoFocus maxLength={200} /></div>
+      <div><Label htmlFor="acc-email-pw">Password saat ini</Label><Input id="acc-email-pw" name="password" type="password" autoComplete="current-password" required /></div>
+      <p className="text-xs leading-5 text-muted">Tautan konfirmasi dikirim ke email baru, berlaku 60 menit. Email login berubah setelah tautan dibuka.</p>
+      <ErrorText state={state} />
+      <Button type="submit" className="w-full" disabled={pending}>{pending && <Loader2 className="size-4 animate-spin" />} Kirim tautan konfirmasi</Button>
+    </form>
+  );
+}
+
+function PasswordForm({ email, onDone }: { email: string; onDone: () => void }) {
+  const [state, submit, pending] = useFormAction(changePassword, onDone);
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <input type="text" name="username" autoComplete="username" value={email} readOnly hidden />
+      <div><Label htmlFor="acc-cur">Password saat ini</Label><Input id="acc-cur" name="current" type="password" autoComplete="current-password" required autoFocus /></div>
+      <div><Label htmlFor="acc-new">Password baru</Label><Input id="acc-new" name="next" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} maxLength={200} /></div>
+      <div><Label htmlFor="acc-rep">Ulangi password baru</Label><Input id="acc-rep" name="repeat" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} maxLength={200} /></div>
+      <p className="text-xs leading-5 text-muted">Minimal {MIN_PASSWORD} karakter. Setelah disimpan, semua perangkat lain dikeluarkan dan pemberitahuan dikirim ke email login.</p>
+      <ErrorText state={state} />
+      <Button type="submit" className="w-full" disabled={pending}>{pending && <Loader2 className="size-4 animate-spin" />} Simpan password</Button>
+    </form>
   );
 }
 

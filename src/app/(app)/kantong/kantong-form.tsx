@@ -76,7 +76,7 @@ function KantongDialog({ open, onClose, initial, balance }: { open: boolean; onC
 
 function KantongForm({ initial, balance, onDone }: { initial: Partial<KantongFields>; balance?: number; onDone: () => void }) {
   const [kind, setKind] = useState<KantongFields["kind"]>(initial.kind ?? "saving");
-  const [state, action, pending] = useFormAction(savePot, onDone);
+  const [state, submit, pending] = useFormAction(savePot, onDone);
   const { toast } = useTx();
   const router = useRouter();
   const [hiding, startHide] = useTransition();
@@ -87,7 +87,7 @@ function KantongForm({ initial, balance, onDone }: { initial: Partial<KantongFie
   });
 
   return (
-    <form action={action} className="space-y-4">
+    <form onSubmit={submit} className="space-y-4">
       <input type="hidden" name="id" value={initial.id ?? ""} />
       <div><Label htmlFor="pot-name">Nama kantong</Label><Input id="pot-name" name="name" defaultValue={initial.name} required maxLength={60} autoFocus={!initial.id} /></div>
       <input type="hidden" name="kind" value={kind} />

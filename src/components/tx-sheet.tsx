@@ -40,12 +40,14 @@ export function TxSheet({ options, payday }: { options: FormOptions; payday: Pay
     openTx({ kind: catat === "pemasukan" ? "income" : "expense" });
   }, [openTx]);
 
-  // "N" opens a new transaction from anywhere (unless typing).
+  // "N" opens a new transaction from anywhere (unless typing, or a sheet or dialog is already open:
+  // it would replace a half-filled entry while focus sits on one of its buttons).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (e.key.toLowerCase() !== "n" || e.metaKey || e.ctrlKey || e.altKey) return;
       if (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) return;
+      if (document.querySelector("dialog[open]")) return;
       e.preventDefault();
       openTx();
     };
@@ -79,7 +81,10 @@ function TxForm({ draft, options, payday, onPayday }: { draft: TxDraft; options:
   const [autoCat, setAutoCat] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, startDelete] = useTransition();
+  // True when the entry was sent with "Simpan & tambah": the sheet then stays open for the next one.
   const again = useRef(false);
+  // Set while Enter is held in a field: the browser then submits through the first submit button, "Simpan & tambah".
+  const enterInField = useRef(false);
   const [payNow, setPayNow] = useState(draft.withBills ?? false);
   const amountRef = useRef<HTMLInputElement>(null);
   const isEdit = !!draft.id;
@@ -185,16 +190,26 @@ function TxForm({ draft, options, payday, onPayday }: { draft: TxDraft; options:
   };
   const shown = (k: keyof typeof missing) => (tried ? missing[k] : null);
   const check = (e: React.FormEvent<HTMLFormElement>) => {
+    // Enter in a field means plain Simpan, whichever button the browser reports.
+    again.current = (e.nativeEvent as SubmitEvent).submitter?.dataset.again === "1" && !enterInField.current;
     const first = missing.amount ? "tx-amount" : missing.category ? "tx-category" : missing.to ? "tx-to" : null;
     if (!first) return;
     e.preventDefault();
     setTried(true);
     document.getElementById(first)?.focus();
   };
+
   const size = amount.length > 11 ? "text-[34px]" : amount.length > 8 ? "text-[40px]" : "text-[48px]";
 
   return (
-    <form action={action} onSubmit={check} noValidate className="flex max-h-[inherit] flex-col">
+    <form
+      action={action}
+      onSubmit={check}
+      onKeyDown={(e) => (enterInField.current = e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT")}
+      onKeyUp={() => (enterInField.current = false)}
+      noValidate
+      className="flex max-h-[inherit] flex-col"
+    >
       <input type="hidden" name="id" value={draft.id ?? ""} />
       <input type="hidden" name="kind" value={kind} />
       <input type="hidden" name="payday" value={offer && payNow ? "1" : ""} />
@@ -461,11 +476,11 @@ function TxForm({ draft, options, payday, onPayday }: { draft: TxDraft; options:
             {confirmDelete ? "Konfirmasi hapus" : "Hapus"}
           </Button>
         ) : (
-          <Button type="submit" variant="secondary" size="lg" disabled={pending} onClick={() => (again.current = true)}>
+          <Button type="submit" variant="secondary" size="lg" disabled={pending} data-again="1">
             Simpan &amp; tambah
           </Button>
         )}
-        <Button type="submit" size="lg" className="flex-1" disabled={pending} onClick={() => (again.current = false)}>
+        <Button type="submit" size="lg" className="flex-1" disabled={pending}>
           {pending && <Loader2 className="size-4 animate-spin" />}
           {offer && payNow ? "Simpan & lanjut" : "Simpan"}
         </Button>

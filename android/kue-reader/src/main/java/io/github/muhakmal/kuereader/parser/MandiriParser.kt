@@ -53,6 +53,7 @@ class MandiriParser : EmoneyParser {
             )
 
         } catch (e: Exception) {
+            e.rethrowIfLost()
             logBuilder.append("MandiriParser Error: ${e.message}\n")
         }
         return null
@@ -65,8 +66,12 @@ class MandiriParser : EmoneyParser {
             val resp = channel.transceive(cmdBalRecord)
             log.append("Mandiri Rec1 Resp: ${resp.toHexString()}\n")
 
+            // Changed for Jatahin: the record is a log entry, little-endian like the rest of the log (balance after
+            // at bytes 12..15). A value outside what a card can hold means the layout is different: ask 00B5.
             if (resp.isSuccess() && resp.payload().size >= 16) {
-                return ByteBuffer.wrap(resp.sliceArray(12..15)).int.toDouble()
+                val bal = le(resp, 12, 4).toDouble()
+                if (bal <= CardParser.MAX_PLAUSIBLE_BALANCE) return bal
+                log.append("Rec1 balance not plausible: $bal\n")
             }
 
             log.append("Rec1 failed, trying 00B5...\n")
@@ -77,6 +82,7 @@ class MandiriParser : EmoneyParser {
                 return ByteBuffer.wrap(respDirect.sliceArray(0..3)).order(ByteOrder.LITTLE_ENDIAN).int.toDouble()
             }
         } catch (e: Exception) {
+            e.rethrowIfLost()
             log.append("Mandiri Bal Err: ${e.message}\n")
         }
         return null
@@ -123,6 +129,7 @@ class MandiriParser : EmoneyParser {
             // Last try, logged for the raw data view: a 16-byte log entry.
             channel.transceive(hex("00B7000010"))
         } catch (e: Exception) {
+            e.rethrowIfLost()
             log.append("Mandiri Hist Err: ${e.message}\n")
         }
         return history

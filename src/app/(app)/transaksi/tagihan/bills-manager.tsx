@@ -143,7 +143,7 @@ function BillForm({ bill, from, expenseCats, pots, month, onDone }: {
   bill: Row | null; from: FromTx | null; expenseCats: Opt[]; pots: Opt[]; month: string; onDone: () => void;
 }) {
   const { toast, openTx } = useTx();
-  const [state, action, pending] = useFormAction(saveBill, onDone);
+  const [state, submit, pending] = useFormAction(saveBill, onDone);
   const [picking, setPicking] = useState(false);
   const [name, setName] = useState(bill?.name ?? from?.description ?? "");
   const [categoryId, setCategoryId] = useState<number | "">(bill?.categoryId ?? from?.categoryId ?? "");
@@ -199,7 +199,7 @@ function BillForm({ bill, from, expenseCats, pots, month, onDone }: {
   }
 
   return (
-    <form action={action} className="space-y-4">
+    <form onSubmit={submit} className="space-y-4">
       {/* Where this month stands first; paying ahead is only offered once this month is settled */}
       {pay && <PayBox bill={bill} pay={pay} month={month} onPay={() => { onDone(); openTx({ kind: "expense", categoryId: pay.categoryId, potId: pay.potId, amount: pay.lastAmount ?? undefined, description: pay.name, billId: pay.billId, billMonth: pay.month }); }} onPicked={() => setPicking(true)} />}
       <input type="hidden" name="id" value={bill?.id ?? ""} />
@@ -389,9 +389,9 @@ function PayBox({ bill, pay, month, onPay, onPicked }: { bill: Row; pay: { month
 }
 
 function PaydayForm({ day: current, categoryId, incomeCats, onDone }: { day: number | null; categoryId: number | null; incomeCats: Opt[]; onDone: () => void }) {
-  const [state, action, pending] = useFormAction(savePayday, onDone);
+  const [state, submit, pending] = useFormAction(savePayday, onDone);
   return (
-    <form action={action} className="space-y-4">
+    <form onSubmit={submit} className="space-y-4">
       <div className="flex items-center gap-3">
         <label htmlFor="pd-day" className="flex-1 text-sm font-medium">Gaji masuk tiap tanggal</label>
         <Input id="pd-day" name="paydayDay" type="number" inputMode="numeric" min={1} max={31} required defaultValue={current ?? ""} autoFocus className="max-w-24 text-center" />

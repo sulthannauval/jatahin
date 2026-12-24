@@ -23,7 +23,9 @@ export const viewport: Viewport = {
   themeColor: "#f7f8f8",
 };
 
-const THEME_SCRIPT = `try{var t=localStorage.getItem("mf-theme");if(t==="dark")document.documentElement.dataset.theme="dark"}catch(e){}`;
+// Dark also needs the browser bar to match (theme-toggle.tsx sets the same colour). The meta tag may come after this
+// script in the head, so it is set again once the document is parsed.
+const THEME_SCRIPT = `try{var t=localStorage.getItem("mf-theme");if(t==="dark"){document.documentElement.dataset.theme="dark";var c=function(){var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content","#000000")};c();document.addEventListener("DOMContentLoaded",c)}}catch(e){}`;
 // The opening plays once per tab (sessionStorage), never with reduced motion. Decided here, before the first paint.
 const INTRO_SCRIPT = `try{if(!sessionStorage.getItem("jt-intro")&&!matchMedia("(prefers-reduced-motion: reduce)").matches){sessionStorage.setItem("jt-intro","1");document.documentElement.dataset.intro="play"}}catch(e){}`;
 

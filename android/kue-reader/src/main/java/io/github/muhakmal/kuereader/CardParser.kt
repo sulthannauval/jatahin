@@ -55,19 +55,46 @@ object CardParser {
     /** Changed for Jatahin: the APDU trace of the read in progress, appended to the outcome's log. */
     private var traceLog: StringBuilder? = null
 
+    /** Card numbers seen in the read in progress, hex. They are masked wherever they show up in the log. */
+    private val cardNumbers = mutableSetOf<String>()
+
     internal fun trace(cmd: ByteArray, resp: ByteArray?, error: String?) {
         val t = traceLog ?: return
         t.append("> ").append(cmd.toHexString()).append('\n')
         if (resp == null) t.append("< error: ").append(error).append('\n')
-        else t.append("< ").append(maskCan(cmd, resp)).append('\n')
+        else t.append("< ").append(maskResponse(cmd, resp, cardNumbers)).append('\n')
     }
 
-    /** A CEPAS purse carries the card number (CAN) in bytes 8..15; keep it out of the trace. */
-    private fun maskCan(cmd: ByteArray, resp: ByteArray): String {
+    /**
+     * Keeps card numbers out of the trace:
+     * - Mandiri 00 B3 answers the card info, which starts with the card number. Its payload is masked whole.
+     * - A CEPAS purse (90 32 without a record offset) carries the card number (CAN) in bytes 8..15.
+     * Each number found is also added to [found], so it is masked anywhere else it appears.
+     */
+    internal fun maskResponse(cmd: ByteArray, resp: ByteArray, found: MutableSet<String>): String {
         val hex = resp.toHexString()
-        val purseRead = cmd.size in 4..5 && cmd[0] == 0x90.toByte() && cmd[1] == 0x32.toByte()
-        return if (purseRead && hex.length >= 32) hex.substring(0, 16) + "x".repeat(16) + hex.substring(32) else hex
+        if (hex.length <= 4 || cmd.size < 4) return hex
+        val body = hex.dropLast(4)
+        val sw = hex.takeLast(4)
+        if (cmd[0] == 0x00.toByte() && cmd[1] == 0xB3.toByte()) {
+            remember(body.take(16), found)
+            return "x".repeat(body.length) + sw
+        }
+        val purseRead = cmd[0] == 0x90.toByte() && cmd[1] == 0x32.toByte() && (cmd.size <= 5 || cmd[4] == 0x00.toByte())
+        if (purseRead && body.length >= 32) {
+            remember(body.substring(16, 32), found)
+            return body.substring(0, 16) + "x".repeat(16) + body.substring(32) + sw
+        }
+        return hex
     }
+
+    private fun remember(number: String, found: MutableSet<String>) {
+        if (number.length >= 8 && number.any { it != '0' } && number.any { it != 'F' }) found.add(number)
+    }
+
+    /** [text] with every number in [numbers] replaced by x's. */
+    internal fun redact(text: String, numbers: Set<String>): String =
+        numbers.fold(text) { acc, n -> acc.replace(n, "x".repeat(n.length), ignoreCase = true) }
 
     private fun describe(tag: Tag): String = buildString {
         append("UID length: ${tag.id.size}\n")
@@ -98,6 +125,7 @@ object CardParser {
         val sb = StringBuilder()
         val trace = StringBuilder()
         traceLog = trace
+        cardNumbers.clear()
         try {
             sb.append("Tech: ${techList.joinToString()}\n")
             sb.append(describe(tag))
@@ -122,12 +150,13 @@ object CardParser {
             return Outcome(null, techList, withTrace(sb, trace))
         } finally {
             traceLog = null
+            cardNumbers.clear()
             closeSharedIsoDep()
         }
     }
 
     private fun withTrace(sb: StringBuilder, trace: StringBuilder): String =
-        if (trace.isEmpty()) sb.toString() else sb.toString() + "\nAPDU:\n" + trace
+        redact(if (trace.isEmpty()) sb.toString() else sb.toString() + "\nAPDU:\n" + trace, cardNumbers)
 
     internal fun sanityCheck(card: CardData): CardData =
         if (card.balanceKnown && (card.balance < 0 || card.balance > MAX_PLAUSIBLE_BALANCE)) {
