@@ -1,10 +1,11 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Loader2, X } from "lucide-react";
-import { deleteAdjustment, reconcilePot, type ActionResult } from "@/app/actions";
+import { deleteAdjustment, reconcilePot } from "@/app/actions";
 import { parseBalance, rp } from "@/lib/money";
 import { shortDate } from "@/lib/dates";
+import { useFormAction } from "@/components/form-kit";
 import { useTx } from "@/components/tx-context";
 import { Button, Input, Label } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -44,18 +45,13 @@ export function KantongActions({ potId, name, balance, spending }: { potId: numb
 }
 
 function ReconcileForm({ potId, name, balance, onDone }: { potId: number; name: string; balance: number; onDone: () => void }) {
-  const { toast } = useTx();
   const [bank, setBank] = useState("");
   const parsed = parseBalance(bank);
   const diff = parsed === null ? null : parsed - balance;
-  const [state, action, pending] = useActionState(async (prev: ActionResult | null, fd: FormData) => {
-    const r = await reconcilePot(prev, fd);
-    if (r.ok) { toast(r.message ?? "Tersimpan"); onDone(); }
-    return r;
-  }, null);
+  const [state, submit, pending] = useFormAction(reconcilePot, onDone);
 
   return (
-    <form action={action} className="p-5 pb-[max(1.25rem,var(--inset-bottom))]">
+    <form onSubmit={submit} className="p-5 pb-[max(1.25rem,var(--inset-bottom))]">
       <input type="hidden" name="potId" value={potId} />
       <div className="mb-5 flex items-center justify-between">
         <h2 id={`rc-${potId}`} className="text-base font-medium">Cocokkan {name}</h2>

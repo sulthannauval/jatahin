@@ -20,7 +20,6 @@ export function CategoryManager({ categories }: { categories: Cat[] }) {
   const { toast } = useTx();
   const [, start] = useTransition();
   const close = () => setEditing(null);
-  const [state, action, pending] = useFormAction(saveCategory, close);
   const archivedCount = categories.filter((c) => c.archived).length;
 
   return (
@@ -70,25 +69,31 @@ export function CategoryManager({ categories }: { categories: Cat[] }) {
       )}
 
       <Dialog open={!!editing} onClose={close} title={editing?.id ? "Ubah kategori" : "Kategori baru"}>
-        {editing && (
-          <form action={action} className="space-y-4">
-            <input type="hidden" name="id" value={editing.id ?? ""} />
-            <input type="hidden" name="kind" value={editing.kind} />
-            <div><Label htmlFor="cat-name">Nama</Label><Input id="cat-name" name="name" defaultValue={editing.name} required autoFocus maxLength={60} /></div>
-            <div>
-              <Label htmlFor="cat-group">Tipe</Label>
-              <Select id="cat-group" name="group" defaultValue={editing.group}>
-                {(editing.kind === "expense" ? EXPENSE_GROUPS : INCOME_GROUPS).map((g) => <option key={g}>{g}</option>)}
-              </Select>
-              <p className="mt-1.5 text-xs text-muted">Dipakai untuk mengelompokkan di Jatah dan Laporan.</p>
-            </div>
-            <ErrorText state={state} />
-            <Button type="submit" className="w-full" disabled={pending}>{pending && <Loader2 className="size-4 animate-spin" />} Simpan</Button>
-            {editing.id && <DeleteZone cat={editing as Cat} onDone={close} />}
-          </form>
-        )}
+        {/* Mounted per opening, so the last error never shows on the next one */}
+        {editing && <CategoryForm key={editing.id ?? editing.kind} editing={editing} onDone={close} />}
       </Dialog>
     </>
+  );
+}
+
+function CategoryForm({ editing, onDone }: { editing: Partial<Cat>; onDone: () => void }) {
+  const [state, submit, pending] = useFormAction(saveCategory, onDone);
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <input type="hidden" name="id" value={editing.id ?? ""} />
+      <input type="hidden" name="kind" value={editing.kind} />
+      <div><Label htmlFor="cat-name">Nama</Label><Input id="cat-name" name="name" defaultValue={editing.name} required autoFocus maxLength={60} /></div>
+      <div>
+        <Label htmlFor="cat-group">Tipe</Label>
+        <Select id="cat-group" name="group" defaultValue={editing.group}>
+          {(editing.kind === "expense" ? EXPENSE_GROUPS : INCOME_GROUPS).map((g) => <option key={g}>{g}</option>)}
+        </Select>
+        <p className="mt-1.5 text-xs text-muted">Dipakai untuk mengelompokkan di Jatah dan Laporan.</p>
+      </div>
+      <ErrorText state={state} />
+      <Button type="submit" className="w-full" disabled={pending}>{pending && <Loader2 className="size-4 animate-spin" />} Simpan</Button>
+      {editing.id && <DeleteZone cat={editing as Cat} onDone={onDone} />}
+    </form>
   );
 }
 
